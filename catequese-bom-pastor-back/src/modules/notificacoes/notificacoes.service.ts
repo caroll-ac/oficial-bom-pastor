@@ -8,11 +8,7 @@ import { DestinatarioTipo } from '@prisma/client';
 export class NotificacoesService {
   constructor(private readonly prisma: PrismaService) {}
 
-  async listNotificacoes(
-    userId: string,
-    userRole: string,
-    query: ListNotificacoesQueryDto,
-  ) {
+  async listNotificacoes(userId: string, userRole: string, query: ListNotificacoesQueryDto) {
     const page = parseInt(query.page || '1', 10);
     const limit = Math.min(parseInt(query.limit || '20', 10), 100);
     const skip = (page - 1) * limit;

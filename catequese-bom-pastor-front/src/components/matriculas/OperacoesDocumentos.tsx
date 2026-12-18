@@ -29,7 +29,6 @@ export function OperacoesDocumentos({ protocolo, documentos, disabled, aoSalvar,
   const [operacao, setOperacao] = useState<Operacao>("adicionar");
   const [documentoId, setDocumentoId] = useState("");
   const [tipoDocumento, setTipoDocumento] = useState("");
-  const [nomeArquivo, setNomeArquivo] = useState("");
   const [arquivoSubstituto, setArquivoSubstituto] = useState<File | null>(null);
   const [status, setStatus] = useState("MANTER");
   const [alterarParecer, setAlterarParecer] = useState(false);
@@ -51,16 +50,12 @@ export function OperacoesDocumentos({ protocolo, documentos, disabled, aoSalvar,
       setErro("Selecione o tipo de documento.");
       return;
     }
-    if (operacao === "adicionar" && !nomeArquivo.trim()) {
-      setErro("Informe o nome do arquivo.");
+    if (operacao !== "atualizar" && !arquivoSubstituto) {
+      setErro("Selecione um arquivo.");
       return;
     }
-    if (operacao === "substituir" && !arquivoSubstituto) {
-      setErro("Selecione o arquivo para atualizar o registro documental.");
-      return;
-    }
-    if (operacao === "substituir" && (!nomeArquivoSubstituto || nomeArquivoSubstituto.length > 255)) {
-      setErro("O nome do arquivo deve ter entre 1 e 255 caracteres.");
+    if (operacao !== "atualizar" && (!nomeArquivoSubstituto || nomeArquivoSubstituto.length > 255 || arquivoSubstituto!.size > 5 * 1024 * 1024)) {
+      setErro("O arquivo deve ter até 5 MB e nome de até 255 caracteres.");
       return;
     }
     if (operacao === "atualizar" && status === "MANTER" && !alterarParecer) {
@@ -75,10 +70,15 @@ export function OperacoesDocumentos({ protocolo, documentos, disabled, aoSalvar,
     const extra = observacao.trim() ? { observacao: observacao.trim() } : {};
     try {
       let response: Response;
-      if (operacao === "adicionar") {
-        response = await api.post(base, { nomeArquivo: nomeArquivo.trim(), tipoDocumento, ...extra });
-      } else if (operacao === "substituir") {
-        response = await api.put(`${base}/${encodeURIComponent(documentoId)}/substituicao`, { nomeArquivo: nomeArquivoSubstituto, ...extra });
+      if (operacao !== "atualizar" && arquivoSubstituto) {
+        const formData = new FormData();
+        formData.append("arquivo", arquivoSubstituto);
+        formData.append("nomeArquivo", nomeArquivoSubstituto);
+        if (operacao === "adicionar") formData.append("tipoDocumento", tipoDocumento);
+        if (extra.observacao) formData.append("observacao", extra.observacao);
+        response = operacao === "adicionar"
+          ? await api.post(base, formData)
+          : await api.put(`${base}/${encodeURIComponent(documentoId)}/substituicao`, formData);
       } else {
         response = await api.patch(`${base}/${encodeURIComponent(documentoId)}`, {
           ...(status !== "MANTER" && { status }),
@@ -96,7 +96,6 @@ export function OperacoesDocumentos({ protocolo, documentos, disabled, aoSalvar,
         };
         throw new Error(mensagens[response.status] ?? "Não foi possível registrar a operação.");
       }
-      setNomeArquivo("");
       setArquivoSubstituto(null);
       if (arquivoRef.current) arquivoRef.current.value = "";
       setTipoDocumento("");
@@ -107,9 +106,7 @@ export function OperacoesDocumentos({ protocolo, documentos, disabled, aoSalvar,
       setObservacao("");
       toast({
         title: "Operação registrada",
-        description: operacao === "substituir"
-          ? "Somente o nome do arquivo foi registrado; o arquivo não foi enviado."
-          : "Os metadados foram atualizados sem alterar o status da matrícula.",
+        description: "A operação foi registrada sem alterar o status da matrícula.",
       });
       await aoSalvar();
     } catch (e) {
@@ -126,7 +123,7 @@ export function OperacoesDocumentos({ protocolo, documentos, disabled, aoSalvar,
     <section className="space-y-3 border-t pt-4">
       <h3 className="font-display font-semibold">Operações da Secretaria</h3>
       <p className="text-sm text-muted-foreground">
-        Apenas metadados são registrados; nenhum arquivo é enviado ou substituído no armazenamento. Atualizar o registro de substituição reinicia o status e o parecer do documento.
+        Envie arquivos PDF, JPG, PNG ou WEBP de até 5 MB. A substituição reinicia o status e o parecer do documento.
       </p>
       <form className="space-y-3" onSubmit={(event) => { event.preventDefault(); void salvar(); }}>
         <div className="space-y-1.5">
@@ -135,7 +132,7 @@ export function OperacoesDocumentos({ protocolo, documentos, disabled, aoSalvar,
             <SelectTrigger id="operacao-documento"><SelectValue /></SelectTrigger>
             <SelectContent>
               <SelectItem value="adicionar">Adicionar documento</SelectItem>
-              <SelectItem value="substituir">Atualizar registro de substituição</SelectItem>
+              <SelectItem value="substituir">Substituir documento</SelectItem>
               <SelectItem value="atualizar">Atualizar status ou parecer</SelectItem>
             </SelectContent>
           </Select>
@@ -159,16 +156,10 @@ export function OperacoesDocumentos({ protocolo, documentos, disabled, aoSalvar,
             </Select>
           </div>
         )}
-        {operacao === "adicionar" ? (
-          <div className="space-y-1.5">
-            <Label htmlFor="nome-arquivo-operacao">Nome do arquivo *</Label>
-            <Input id="nome-arquivo-operacao" value={nomeArquivo} onChange={(event) => setNomeArquivo(event.target.value)} maxLength={255} disabled={bloqueado} />
-          </div>
-        ) : operacao === "substituir" ? (
+        {operacao !== "atualizar" ? (
           <div className="space-y-1.5">
             <Label htmlFor="arquivo-substituto">Selecionar arquivo *</Label>
-            <Input ref={arquivoRef} id="arquivo-substituto" type="file" onChange={(event) => setArquivoSubstituto(event.target.files?.[0] ?? null)} disabled={bloqueado} />
-            <p className="text-sm text-muted-foreground">Somente o nome do arquivo será registrado. O arquivo não será enviado nem substituído.</p>
+            <Input ref={arquivoRef} id="arquivo-substituto" type="file" accept=".pdf,.jpg,.jpeg,.png,.webp" onChange={(event) => setArquivoSubstituto(event.target.files?.[0] ?? null)} disabled={bloqueado} />
           </div>
         ) : (
           <>
@@ -201,7 +192,7 @@ export function OperacoesDocumentos({ protocolo, documentos, disabled, aoSalvar,
           <Textarea id="observacao-documento" value={observacao} onChange={(event) => setObservacao(event.target.value)} maxLength={1000} disabled={bloqueado} />
         </div>
         {erro && <p role="alert" className="text-sm text-destructive">{erro}</p>}
-        <Button type="submit" disabled={bloqueado} className="w-full sm:w-auto">{enviando ? "Registrando..." : operacao === "substituir" ? "Atualizar metadados" : "Registrar operação"}</Button>
+        <Button type="submit" disabled={bloqueado} className="w-full sm:w-auto">{enviando ? "Registrando..." : operacao === "substituir" ? "Substituir documento" : "Registrar operação"}</Button>
       </form>
     </section>
   );

@@ -15,7 +15,10 @@ import { PIX_KEY, PIX_RECIPIENT } from "@/lib/contact";
 
 type DocumentField = "certificadoBatismo" | "comprovanteEndereco" | "certidaoNascimento";
 type Child = { id: string; nome: string; turma: string | null; documentosFaltantes: DocumentField[] };
-type Renewal = { id: string; catequizandoId: string; ano: number; status: string; observacoes: string | null };
+type Renewal = {
+  id: string; catequizandoId: string; ano: number; status: string; observacoes: string | null;
+  mensagens?: { id: string; tipo: string; texto: string; criadoEm: string }[];
+};
 type AdminRenewal = Renewal & {
   catequizando: { nome: string };
   responsavel: { nome: string; email: string; telefone: string | null };
@@ -64,6 +67,39 @@ async function errorMessage(response: Response): Promise<string> {
   const message: unknown = payload?.message;
   if (Array.isArray(message)) return message.join(" ");
   return typeof message === "string" ? message : `Falha na solicitação (${response.status}).`;
+}
+
+function DocumentosDaRenovacao({ id }: { id: string }) {
+  const [documentos, setDocumentos] = useState<{ comprovanteUrl: string; documentos: { tipo: string; url: string }[] } | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState("");
+
+  const load = async () => {
+    setLoading(true);
+    setError("");
+    try {
+      const response = await api.get(`${API_ROUTES.renovacoes}/${id}/meus-documentos`);
+      if (!response.ok) throw new Error(await errorMessage(response));
+      setDocumentos(await response.json());
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Não foi possível carregar os documentos.");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  return <div className="mt-3 space-y-2">
+    <Button type="button" variant="outline" onClick={() => void load()} disabled={loading}>
+      {loading ? "Carregando..." : "Consultar documentos"}
+    </Button>
+    {error && <p role="alert" className="text-destructive">{error}</p>}
+    {documentos && <>
+      <a className="block text-primary underline" href={documentos.comprovanteUrl} target="_blank" rel="noopener noreferrer">Abrir comprovante do Pix</a>
+      {documentos.documentos.map((doc) => <a key={doc.tipo} className="block text-primary underline"
+        href={doc.url} target="_blank" rel="noopener noreferrer">{documentLabels[doc.tipo] || doc.tipo}</a>)}
+      <p className="text-xs text-muted-foreground">Os links são temporários; consulte novamente se expirarem.</p>
+    </>}
+  </div>;
 }
 
 export function RenovacaoResponsavel() {
@@ -189,11 +225,17 @@ export function RenovacaoResponsavel() {
         {error && <p role="alert" className="text-destructive">{error}</p>}
       </CardContent></Card>
       <Card><CardHeader><CardTitle>Solicitações enviadas</CardTitle></CardHeader><CardContent className="space-y-3">
-        {renewals.length === 0 ? <p>Nenhuma solicitação encontrada.</p> : renewals.map((item) => (
+        {loading ? <p role="status">Carregando solicitações...</p> : error && renewals.length === 0 ? null : renewals.length === 0 ? <p>Nenhuma solicitação encontrada.</p> : renewals.map((item) => (
           <div className="rounded border p-3" key={item.id}>
             <p className="font-medium">{children.find((child) => child.id === item.catequizandoId)?.nome} — {item.ano}</p>
             <p>{statusLabels[item.status] || item.status}</p>
-            {item.observacoes && <p>Observações: {item.observacoes}</p>}
+            <DocumentosDaRenovacao id={item.id} />
+            {item.mensagens?.map((mensagem) => (
+              <div key={mensagem.id} className="mt-2 text-sm">
+                <p className="font-medium">{mensagem.tipo === "DECISAO" ? "Parecer final" : "Orientação"} — {new Date(mensagem.criadoEm).toLocaleString("pt-BR")}</p>
+                <p className="whitespace-pre-wrap">{mensagem.texto}</p>
+              </div>
+            ))}
           </div>
         ))}
       </CardContent></Card>
@@ -275,6 +317,7 @@ function OperacoesRematricula({ renovacao, aoSalvar }: {
   const [tipo, setTipo] = useState<RenewalDocumentType>("CERTIFICADO_BATISMO");
   const [arquivo, setArquivo] = useState<File | null>(null);
   const [observacao, setObservacao] = useState("");
+  const [visivelResponsavel, setVisivelResponsavel] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -300,7 +343,9 @@ function OperacoesRematricula({ renovacao, aoSalvar }: {
     try {
       let response: Response;
       if (operacao === "observacao") {
-        response = await api.post(`${API_ROUTES.renovacoes}/${renovacao.id}/observacoes`, { observacao: observacao.trim() });
+        response = await api.post(`${API_ROUTES.renovacoes}/${renovacao.id}/observacoes`, {
+          observacao: observacao.trim(), visivelResponsavel,
+        });
       } else {
         const form = new FormData();
         if (!arquivo) return;
@@ -318,6 +363,7 @@ function OperacoesRematricula({ renovacao, aoSalvar }: {
       if (!response.ok) throw new Error(await errorMessage(response));
       setArquivo(null);
       setObservacao("");
+      setVisivelResponsavel(false);
       setNotice("Operação registrada; o status da rematrícula permanece PENDING.");
       await aoSalvar();
     } catch (err) {
@@ -366,6 +412,11 @@ function OperacoesRematricula({ renovacao, aoSalvar }: {
         <Label htmlFor={`observacao-${renovacao.id}`}>Observação</Label>
         <Textarea id={`observacao-${renovacao.id}`} value={observacao} maxLength={1000}
           onChange={(event) => setObservacao(event.target.value)} disabled={busy} />
+        <label className="flex items-center gap-2 text-sm">
+          <input type="checkbox" checked={visivelResponsavel}
+            onChange={(event) => setVisivelResponsavel(event.target.checked)} disabled={busy} />
+          Esta observação é uma orientação para o responsável
+        </label>
       </div>}
       {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
       {notice && <p role="status" className="text-sm text-green-700">{notice}</p>}
@@ -437,6 +488,7 @@ function ListaRenovacoes({ podeOperar, podeDecidir }: { podeOperar: boolean; pod
             {podeOperar && item.status === "PENDING" && <OperacoesRematricula renovacao={item} aoSalvar={load} />}
             {podeDecidir && item.status === "PENDING" ? <>
               <Label htmlFor={`notes-${item.id}`}>Observações (obrigatórias para recusar)</Label>
+              <p className="text-sm text-muted-foreground">O parecer da decisão será visível ao responsável.</p>
               <Textarea id={`notes-${item.id}`} value={notes[item.id] || ""} onChange={(event) => setNotes((prev) => ({ ...prev, [item.id]: event.target.value }))} />
               <div className="flex gap-2"><Button disabled={busy !== null} onClick={() => decide(item.id, "APPROVED")}>Aprovar</Button>
                 <Button variant="destructive" disabled={busy !== null} onClick={() => decide(item.id, "REJECTED")}>Recusar</Button></div>

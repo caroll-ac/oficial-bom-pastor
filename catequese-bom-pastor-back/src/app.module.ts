@@ -4,6 +4,7 @@ import { APP_GUARD } from '@nestjs/core';
 import { ThrottlerModule } from '@nestjs/throttler';
 import { PrismaModule } from './common/prisma/prisma.module';
 import { RolesGuard } from './common/guards/roles.guard';
+import { CurrentUserGuard } from './common/guards/current-user.guard';
 import { AuthModule } from './modules/auth/auth.module';
 import { JwtAuthGuard } from './modules/auth/guards/jwt-auth.guard';
 // import { TurmasModule } from './modules/turmas/turmas.module';
@@ -27,6 +28,11 @@ import { JwtAuthGuard } from './modules/auth/guards/jwt-auth.guard';
 import { MatriculaModule } from './modules/matricula/matricula.module';
 import { DocumentoModule } from './modules/documento/documento.module';
 import { RenovacoesModule } from './modules/renovacoes/renovacoes.module';
+import { AreaResponsavelModule } from './modules/area-responsavel/area-responsavel.module';
+import { AreaCatequistaModule } from './modules/area-catequista/area-catequista.module';
+import { UsersModule } from './modules/users/users.module';
+import { FrequenciaModule } from './modules/frequencia/frequencia.module';
+import { EncontrosModule } from './modules/encontros/encontros.module';
 
 @Module({
   imports: [
@@ -51,6 +57,11 @@ import { RenovacoesModule } from './modules/renovacoes/renovacoes.module';
     MatriculaModule,
     DocumentoModule,
     RenovacoesModule,
+    AreaResponsavelModule,
+    AreaCatequistaModule,
+    UsersModule,
+    FrequenciaModule,
+    EncontrosModule,
     // TurmasModule,
     // CatequizandosModule,
     // ResponsaveisModule,
@@ -74,6 +85,10 @@ import { RenovacoesModule } from './modules/renovacoes/renovacoes.module';
     {
       provide: APP_GUARD,
       useClass: JwtAuthGuard,
+    },
+    {
+      provide: APP_GUARD,
+      useClass: CurrentUserGuard,
     },
     {
       provide: APP_GUARD,

@@ -39,21 +39,13 @@ export class PreMatriculasService {
     ]);
 
     const preMatriculasWithAccess = await Promise.all(preMatriculas.map(async (preMatricula) => {
-<<<<<<< HEAD:catequese-bom-pastor-back/src/modules/pre-matriculas/pre-matriculas.service.ts
       const documents = await this.signDocuments(preMatricula);
       if (preMatricula.status !== 'APPROVED') return { ...documents, needsPasswordSetup: false };
-=======
-      if (preMatricula.status !== 'APPROVED') return { ...preMatricula, needsPasswordSetup: false };
->>>>>>> origin/correcoes-afonso:back/src/modules/pre-matriculas/pre-matriculas.service.ts
       const responsavel = await this.prisma.responsavel.findUnique({
         where: { email: preMatricula.email },
         select: { primeiroAcesso: true },
       });
-<<<<<<< HEAD:catequese-bom-pastor-back/src/modules/pre-matriculas/pre-matriculas.service.ts
       return { ...documents, needsPasswordSetup: Boolean(responsavel?.primeiroAcesso) };
-=======
-      return { ...preMatricula, needsPasswordSetup: Boolean(responsavel?.primeiroAcesso) };
->>>>>>> origin/correcoes-afonso:back/src/modules/pre-matriculas/pre-matriculas.service.ts
     }));
 
     return { total, preMatriculas: preMatriculasWithAccess };
@@ -109,15 +101,12 @@ export class PreMatriculasService {
     if (!nomePai && !nomeMae) {
       throw new BadRequestException('nomePai: informe o nome do pai ou da mae.');
     }
-<<<<<<< HEAD:catequese-bom-pastor-back/src/modules/pre-matriculas/pre-matriculas.service.ts
     if (!dto.nomeCatequizando.trim() || !dto.telefone.trim()) {
       throw new BadRequestException('Informe o nome do catequizando e o telefone.');
     }
     if (!dto.certificadoBatismoBase64 || !dto.comprovanteEnderecoBase64 || !dto.certidaoDeNascimentoBase64) {
       throw new BadRequestException('Os três documentos são obrigatórios.');
     }
-=======
->>>>>>> origin/correcoes-afonso:back/src/modules/pre-matriculas/pre-matriculas.service.ts
 
     const sacramentosPai = nomePai ? this.normalizeSacramentos(dto.sacramentosPai) : null;
     const sacramentosMae = nomeMae ? this.normalizeSacramentos(dto.sacramentosMae) : null;
@@ -222,7 +211,6 @@ export class PreMatriculasService {
           },
         });
 
-<<<<<<< HEAD:catequese-bom-pastor-back/src/modules/pre-matriculas/pre-matriculas.service.ts
       for (const [tipo, fileUrl] of [
         ['CERTIFICADO_BATISMO', preMatricula.CertificadoBatismo],
         ['COMPROVANTE_ENDERECO', preMatricula.ComprovanteEndereco],
@@ -237,8 +225,6 @@ export class PreMatriculasService {
         }
       }
 
-=======
->>>>>>> origin/correcoes-afonso:back/src/modules/pre-matriculas/pre-matriculas.service.ts
       return tx.preMatricula.update({
         where: { id },
         data: {
@@ -269,11 +255,7 @@ export class PreMatriculasService {
       }
     }
 
-<<<<<<< HEAD:catequese-bom-pastor-back/src/modules/pre-matriculas/pre-matriculas.service.ts
     return { ...approved, emailSent, needsPasswordSetup: Boolean(responsavel?.primeiroAcesso) };
-=======
-    return { ...approved, emailSent };
->>>>>>> origin/correcoes-afonso:back/src/modules/pre-matriculas/pre-matriculas.service.ts
   }
 
   async resendPasswordSetupInvite(id: string) {

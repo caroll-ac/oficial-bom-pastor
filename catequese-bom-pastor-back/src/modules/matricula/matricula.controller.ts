@@ -1,4 +1,5 @@
-import { Body, Controller, Get, Param, Post } from '@nestjs/common';
+import { Body, Controller, Get, Param, Post, UploadedFiles, UseInterceptors } from '@nestjs/common';
+import { FileFieldsInterceptor } from '@nestjs/platform-express';
 import { ApiBearerAuth, ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
 import { Public } from '../auth/decorators/public.decorator';
 import { USER_ROLES } from '../../common/constants/user-roles';
@@ -10,6 +11,10 @@ import { MatriculaDetalheResponseDto } from './dto/matricula-detalhe-response.dt
 import { MatriculaResponseDto } from './dto/matricula-response.dto';
 import { ParecerSecretariaDto, ParecerSecretariaResponseDto } from './dto/parecer-secretaria.dto';
 import { MatriculaService } from './matricula.service';
+import { DocumentUpload, MAX_DOCUMENT_SIZE } from '../../common/storage/document-upload';
+import { TipoDocumento } from '../documento/dto/create-documento.dto';
+
+type MatriculaFiles = Partial<Record<TipoDocumento, DocumentUpload[]>>;
 
 @ApiTags('matriculas')
 @Controller()
@@ -96,7 +101,13 @@ export class MatriculaController {
   @ApiOperation({ summary: 'Enviar matrícula' })
   @ApiResponse({ status: 201, description: 'Matrícula criada com status PENDENTE' })
   @ApiResponse({ status: 400, description: 'Dados inválidos ou etapa inexistente ou inativa' })
-  criar(@Body() dto: CreateMatriculaDto) {
-    return this.matriculaService.criar(dto);
+  @UseInterceptors(
+    FileFieldsInterceptor(
+      Object.values(TipoDocumento).map((name) => ({ name, maxCount: 1 })),
+      { limits: { fileSize: MAX_DOCUMENT_SIZE + 1, files: 3 } },
+    ),
+  )
+  criar(@Body() dto: CreateMatriculaDto, @UploadedFiles() files: MatriculaFiles) {
+    return this.matriculaService.criar(dto, files);
   }
 }

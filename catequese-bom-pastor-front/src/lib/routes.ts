@@ -3,6 +3,7 @@ export const API_ROUTES = {
   matriculas: "/api/matriculas",
   renovacoes: "/api/renovacoes",
   renovacoesPeriodo: "/api/renovacoes/periodo",
+  comunicacao: "/api/comunicacao",
   preMatriculas: "/api/pre-matriculas",
   preMatriculasApprove: (id: number | string) => `/api/pre-matriculas/${id}/approve`,
   preMatriculasReject: (id: number | string) => `/api/pre-matriculas/${id}/reject`,

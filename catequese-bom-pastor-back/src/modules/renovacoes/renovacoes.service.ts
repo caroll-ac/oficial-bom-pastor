@@ -1,10 +1,19 @@
-import { BadRequestException, ConflictException, ForbiddenException, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  ForbiddenException,
+  Injectable,
+  Logger,
+  NotFoundException,
+} from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../common/prisma/prisma.service';
 import { S3StorageService } from '../../common/storage/s3-storage.service';
 
 export type RenewalUpload = { buffer: Buffer; mimetype: string };
-export type RenewalFiles = Partial<Record<'comprovantePix' | 'certificadoBatismo' | 'comprovanteEndereco' | 'certidaoNascimento', RenewalUpload[]>>;
+export type RenewalFiles = Partial<
+  Record<'comprovantePix' | 'certificadoBatismo' | 'comprovanteEndereco' | 'certidaoNascimento', RenewalUpload[]>
+>;
 type RenewalDocumentType = (typeof DOCUMENTS)[number]['tipo'];
 type RenewalOperation = 'DOCUMENTO_ADICIONADO' | 'DOCUMENTO_SUBSTITUIDO' | 'OBSERVACAO' | 'REENVIO' | 'DECISAO';
 
@@ -25,12 +34,18 @@ const ALLOWED_TYPES = ['application/pdf', 'image/jpeg', 'image/jpg', 'image/png'
 export class RenovacoesService {
   private readonly logger = new Logger(RenovacoesService.name);
 
-  constructor(private readonly prisma: PrismaService, private readonly storage: S3StorageService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly storage: S3StorageService,
+  ) {}
 
   private formatPeriodo(dataLiberacao: Date | null) {
     const data = dataLiberacao ? dataLiberacao.toISOString().slice(0, 10) : null;
     const parts = new Intl.DateTimeFormat('en-US', {
-      timeZone: 'America/Sao_Paulo', year: 'numeric', month: '2-digit', day: '2-digit',
+      timeZone: 'America/Sao_Paulo',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
     }).formatToParts(new Date());
     const part = (type: string) => parts.find((item) => item.type === type)?.value;
     const hoje = `${part('year')}-${part('month')}-${part('day')}`;
@@ -44,19 +59,26 @@ export class RenovacoesService {
 
   async definirPeriodo(data: string) {
     const dataLiberacao = new Date(`${data}T00:00:00.000Z`);
-    if (!/^[1-9]\d{3}-\d{2}-\d{2}$/.test(data) || Number.isNaN(dataLiberacao.getTime()) ||
-        dataLiberacao.toISOString().slice(0, 10) !== data) {
+    if (
+      !/^[1-9]\d{3}-\d{2}-\d{2}$/.test(data) ||
+      Number.isNaN(dataLiberacao.getTime()) ||
+      dataLiberacao.toISOString().slice(0, 10) !== data
+    ) {
       throw new BadRequestException('Informe uma data de liberação válida.');
     }
     const configuracao = await this.prisma.renovacaoConfiguracao.upsert({
-      where: { id: 1 }, create: { id: 1, dataLiberacao }, update: { dataLiberacao },
+      where: { id: 1 },
+      create: { id: 1, dataLiberacao },
+      update: { dataLiberacao },
     });
     return this.formatPeriodo(configuracao.dataLiberacao);
   }
 
   async fecharPeriodo() {
     await this.prisma.renovacaoConfiguracao.upsert({
-      where: { id: 1 }, create: { id: 1, dataLiberacao: null }, update: { dataLiberacao: null },
+      where: { id: 1 },
+      create: { id: 1, dataLiberacao: null },
+      update: { dataLiberacao: null },
     });
     return this.formatPeriodo(null);
   }
@@ -69,8 +91,12 @@ export class RenovacoesService {
   }
 
   private validateUpload(file: RenewalUpload | undefined): RenewalUpload {
-    if (!file || !file.buffer.length || file.buffer.length > 5 * 1024 * 1024 ||
-        !ALLOWED_TYPES.includes(file.mimetype)) {
+    if (
+      !file ||
+      !file.buffer.length ||
+      file.buffer.length > 5 * 1024 * 1024 ||
+      !ALLOWED_TYPES.includes(file.mimetype)
+    ) {
       throw new BadRequestException('Envie um arquivo PDF, JPG, PNG ou WEBP de até 5 MB.');
     }
     return file;
@@ -117,6 +143,7 @@ export class RenovacoesService {
       where: { responsavel: { usuarioId: this.parseId(userId) } },
       include: {
         turma: { select: { nome: true } },
+        matricula: { select: { id: true, status: true, etapa: { select: { nome: true } } } },
         renovacoes: { where: { status: 'APPROVED' }, include: { documentos: true } },
       },
       orderBy: { nome: 'asc' },
@@ -125,8 +152,18 @@ export class RenovacoesService {
       id: child.id.toString(),
       nome: child.nome,
       turma: child.turma?.nome ?? null,
-      documentosFaltantes: DOCUMENTS.filter(({ tipo }) =>
-        !child.renovacoes.some((renovacao) => renovacao.documentos.some((doc) => doc.tipo === tipo)),
+      dataNascimento: child.dataNascimento,
+      endereco: child.endereco,
+      telefoneEmergencia: child.telefoneEmergencia,
+      matricula: child.matricula
+        ? {
+            id: child.matricula.id.toString(),
+            status: child.matricula.status,
+            etapa: child.matricula.etapa.nome,
+          }
+        : null,
+      documentosFaltantes: DOCUMENTS.filter(
+        ({ tipo }) => !child.renovacoes.some((renovacao) => renovacao.documentos.some((doc) => doc.tipo === tipo)),
       ).map(({ field }) => field),
     }));
   }
@@ -137,15 +174,48 @@ export class RenovacoesService {
       this.children(userId),
       this.prisma.renovacao.findMany({
         where: { responsavel: { usuarioId } },
-        select: { id: true, catequizandoId: true, ano: true, status: true, observacoes: true, criadoEm: true },
+        select: {
+          id: true,
+          catequizandoId: true,
+          ano: true,
+          status: true,
+          criadoEm: true,
+          mensagens: {
+            select: { id: true, tipo: true, texto: true, criadoEm: true },
+            orderBy: [{ criadoEm: 'asc' }, { id: 'asc' }],
+          },
+        },
         orderBy: { criadoEm: 'desc' },
       }),
     ]);
     return {
       catequizandos,
       renovacoes: renovacoes.map((item) => ({
-        ...item, id: item.id.toString(), catequizandoId: item.catequizandoId.toString(),
+        id: item.id.toString(),
+        catequizandoId: item.catequizandoId.toString(),
+        ano: item.ano,
+        status: item.status,
+        criadoEm: item.criadoEm,
+        observacoes: null,
+        mensagens: item.mensagens.map((mensagem) => ({ ...mensagem, id: mensagem.id.toString() })),
       })),
+    };
+  }
+
+  async myDocuments(idParam: string, userId: string) {
+    const renovacao = await this.prisma.renovacao.findFirst({
+      where: { id: this.parseId(idParam), responsavel: { usuarioId: this.parseId(userId) } },
+      select: { comprovanteKey: true, documentos: { select: { tipo: true, fileKey: true } } },
+    });
+    if (!renovacao) throw new NotFoundException('Rematrícula não encontrada.');
+    return {
+      comprovanteUrl: await this.storage.getPrivateFileUrl(renovacao.comprovanteKey),
+      documentos: await Promise.all(
+        renovacao.documentos.map(async (documento) => ({
+          tipo: documento.tipo,
+          url: await this.storage.getPrivateFileUrl(documento.fileKey),
+        })),
+      ),
     };
   }
 
@@ -158,26 +228,31 @@ export class RenovacoesService {
       },
       orderBy: { criadoEm: 'desc' },
     });
-    return Promise.all(records.map(async (record) => {
-      const previous = await this.prisma.renovacaoDocumento.findMany({
-        where: { renovacao: { catequizandoId: record.catequizandoId, status: 'APPROVED' } },
-        orderBy: { id: 'desc' },
-      });
-      return {
-        id: record.id.toString(),
-        catequizandoId: record.catequizandoId.toString(),
-        ano: record.ano,
-        status: record.status,
-        observacoes: record.observacoes,
-        catequizando: record.catequizando,
-        responsavel: record.responsavel.usuario,
-        comprovanteUrl: await this.storage.getPrivateFileUrl(record.comprovanteKey),
-        documentos: await Promise.all(DOCUMENTS.map(async ({ tipo }) => {
-          const doc = record.documentos.find((item) => item.tipo === tipo) ?? previous.find((item) => item.tipo === tipo);
-          return { tipo, url: doc ? await this.storage.getPrivateFileUrl(doc.fileKey) : null };
-        })),
-      };
-    }));
+    return Promise.all(
+      records.map(async (record) => {
+        const previous = await this.prisma.renovacaoDocumento.findMany({
+          where: { renovacao: { catequizandoId: record.catequizandoId, status: 'APPROVED' } },
+          orderBy: { id: 'desc' },
+        });
+        return {
+          id: record.id.toString(),
+          catequizandoId: record.catequizandoId.toString(),
+          ano: record.ano,
+          status: record.status,
+          observacoes: record.observacoes,
+          catequizando: record.catequizando,
+          responsavel: record.responsavel.usuario,
+          comprovanteUrl: await this.storage.getPrivateFileUrl(record.comprovanteKey),
+          documentos: await Promise.all(
+            DOCUMENTS.map(async ({ tipo }) => {
+              const doc =
+                record.documentos.find((item) => item.tipo === tipo) ?? previous.find((item) => item.tipo === tipo);
+              return { tipo, url: doc ? await this.storage.getPrivateFileUrl(doc.fileKey) : null };
+            }),
+          ),
+        };
+      }),
+    );
   }
 
   async addDocument(idParam: string, userId: string, tipo: RenewalDocumentType, input?: RenewalUpload) {
@@ -186,7 +261,12 @@ export class RenovacoesService {
       throw new BadRequestException('Tipo de documento inválido.');
     }
     const file = this.validateUpload(input);
-    const uploaded = await this.storage.uploadBufferDocument(file.buffer, file.mimetype, 'renovacoes', tipo.toLowerCase());
+    const uploaded = await this.storage.uploadBufferDocument(
+      file.buffer,
+      file.mimetype,
+      'renovacoes',
+      tipo.toLowerCase(),
+    );
     try {
       await this.prisma.$transaction(async (tx) => {
         const renewal = await this.lockPendingRenewal(tx, id);
@@ -214,7 +294,12 @@ export class RenovacoesService {
       throw new BadRequestException('Tipo de documento inválido.');
     }
 
-    const uploaded = await this.storage.uploadBufferDocument(file.buffer, file.mimetype, 'renovacoes', tipoParam.toLowerCase());
+    const uploaded = await this.storage.uploadBufferDocument(
+      file.buffer,
+      file.mimetype,
+      'renovacoes',
+      tipoParam.toLowerCase(),
+    );
     let replacedKey: string | null = null;
     try {
       await this.prisma.$transaction(async (tx) => {
@@ -247,13 +332,18 @@ export class RenovacoesService {
     return { status: 'PENDING', tipo: tipoParam };
   }
 
-  async registerObservation(idParam: string, userId: string, observation: string) {
+  async registerObservation(idParam: string, userId: string, observation: string, visivelResponsavel = false) {
     const id = this.parseId(idParam);
     const text = observation.trim();
     if (!text || text.length > 1000) throw new BadRequestException('A observação deve ter entre 1 e 1000 caracteres.');
     return this.prisma.$transaction(async (tx) => {
       const renewal = await this.lockPendingRenewal(tx, id);
       await this.recordOperation(tx, id, renewal.observacoes, userId, 'OBSERVACAO', text);
+      if (visivelResponsavel) {
+        await tx.renovacaoMensagem.create({
+          data: { renovacaoId: id, usuarioId: this.parseId(userId), tipo: 'ORIENTACAO', texto: text },
+        });
+      }
       return { status: 'PENDING' };
     });
   }
@@ -278,11 +368,15 @@ export class RenovacoesService {
     if (prior && prior.status !== 'REJECTED') throw new ConflictException('Já existe uma solicitação para este ano.');
 
     for (const field of ['comprovantePix', ...child.documentosFaltantes] as const) {
-      if (!files[field]?.[0]) throw new BadRequestException('Anexe o comprovante de Pix e todos os documentos pendentes.');
+      if (!files[field]?.[0])
+        throw new BadRequestException('Anexe o comprovante de Pix e todos os documentos pendentes.');
     }
     for (const field of ['comprovantePix', ...DOCUMENTS.map((doc) => doc.field)] as const) {
       const file = files[field]?.[0];
-      if (file && (!ALLOWED_TYPES.includes(file.mimetype) || !file.buffer.length || file.buffer.length > 5 * 1024 * 1024)) {
+      if (
+        file &&
+        (!ALLOWED_TYPES.includes(file.mimetype) || !file.buffer.length || file.buffer.length > 5 * 1024 * 1024)
+      ) {
         throw new BadRequestException('Envie arquivos PDF, JPG, PNG ou WEBP de até 5 MB.');
       }
     }
@@ -327,7 +421,13 @@ export class RenovacoesService {
           return { id: prior.id, status: 'PENDING' };
         }
         return tx.renovacao.create({
-          data: { catequizandoId: id, responsavelId: responsible.id, ano, comprovanteKey, documentos: { create: docs } },
+          data: {
+            catequizandoId: id,
+            responsavelId: responsible.id,
+            ano,
+            comprovanteKey,
+            documentos: { create: docs },
+          },
           select: { id: true, status: true },
         });
       });
@@ -357,6 +457,9 @@ export class RenovacoesService {
             this.historyEntry('DECISAO', userId, `${status}: ${decision}`),
           ),
         },
+      });
+      await tx.renovacaoMensagem.create({
+        data: { renovacaoId: renewalId, usuarioId: this.parseId(userId), tipo: 'DECISAO', texto: decision },
       });
       return { status };
     });

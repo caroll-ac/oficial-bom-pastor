@@ -1,22 +1,7 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import {
-  IsDateString,
-  IsEnum,
-  IsHexColor,
-  IsOptional,
-  IsString,
-  MinLength,
-} from 'class-validator';
+import { IsDateString, IsEnum, IsHexColor, IsOptional, IsString, MinLength } from 'class-validator';
 
-export const EVENTO_CATEGORIAS = [
-  'ENCONTRO',
-  'FERIADO',
-  'EVENTO',
-  'REUNIAO',
-  'RETIRO',
-  'CELEBRACAO',
-  'OUTRO',
-] as const;
+export const EVENTO_CATEGORIAS = ['ENCONTRO', 'FERIADO', 'EVENTO', 'REUNIAO', 'RETIRO', 'CELEBRACAO', 'OUTRO'] as const;
 
 export const RECORRENCIA_OPCOES = ['DIARIO', 'SEMANAL', 'MENSAL', 'ANUAL'] as const;
 

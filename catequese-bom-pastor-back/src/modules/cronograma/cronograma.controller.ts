@@ -1,14 +1,4 @@
-import {
-  Body,
-  Controller,
-  Delete,
-  Get,
-  Param,
-  Post,
-  Put,
-  Query,
-  UseGuards,
-} from '@nestjs/common';
+import { Body, Controller, Delete, Get, Param, Post, Put, Query, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiQuery, ApiTags } from '@nestjs/swagger';
 import { USER_ROLES, UserRole } from '../../common/constants/user-roles';
 import { GetUser } from '../../common/decorators/get-user.decorator';
@@ -66,22 +56,14 @@ export class CronogramaController {
 
   @Get('eventos/:id')
   @ApiOperation({ summary: 'Buscar evento por ID' })
-  findOne(
-    @Param('id') id: string,
-    @GetUser('id') userId: string,
-    @GetUser('role') role: UserRole,
-  ) {
+  findOne(@Param('id') id: string, @GetUser('id') userId: string, @GetUser('role') role: UserRole) {
     return this.cronogramaService.findOne(id, userId, role);
   }
 
   @Post('eventos')
   @Roles(USER_ROLES.ADMINISTRADOR)
   @ApiOperation({ summary: 'Criar evento no cronograma (ADMIN only)' })
-  create(
-    @Body() dto: CreateEventoDto,
-    @GetUser('id') userId: string,
-    @GetUser('role') role: UserRole,
-  ) {
+  create(@Body() dto: CreateEventoDto, @GetUser('id') userId: string, @GetUser('role') role: UserRole) {
     return this.cronogramaService.create(dto, userId, role);
   }
 
@@ -100,11 +82,7 @@ export class CronogramaController {
   @Delete('eventos/:id')
   @Roles(USER_ROLES.ADMINISTRADOR)
   @ApiOperation({ summary: 'Deletar evento no cronograma (ADMIN only)' })
-  delete(
-    @Param('id') id: string,
-    @GetUser('id') userId: string,
-    @GetUser('role') role: UserRole,
-  ) {
+  delete(@Param('id') id: string, @GetUser('id') userId: string, @GetUser('role') role: UserRole) {
     return this.cronogramaService.delete(id, userId, role);
   }
 }

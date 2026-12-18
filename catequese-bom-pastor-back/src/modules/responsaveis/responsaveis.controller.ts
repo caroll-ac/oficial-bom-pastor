@@ -14,28 +14,31 @@ import { USER_ROLES, UserRole } from '../../common/constants/user-roles';
 export class ResponsaveisController {
   constructor(private readonly responsaveisService: ResponsaveisService) {}
 
+  @Get('filhos/meus-filhos')
+  @ApiOperation({ summary: 'Listar meus filhos em catequese' })
+  async getFilhos(@GetUser('id') userId: string) {
+    return this.responsaveisService.getFilhos(userId);
+  }
+
   @Get()
-    @Roles(USER_ROLES.ADMINISTRADOR)
+  @Roles(USER_ROLES.ADMINISTRADOR)
   @ApiOperation({ summary: 'Listar responsáveis (ADMIN only)' })
   @ApiQuery({ name: 'limit', required: false, type: Number })
   @ApiQuery({ name: 'offset', required: false, type: Number })
   findAll(@Query('limit') limit?: string, @Query('offset') offset?: string) {
-    return this.responsaveisService.findAll(
-      limit ? parseInt(limit) : 20,
-      offset ? parseInt(offset) : 0,
-    );
+    return this.responsaveisService.findAll(limit ? parseInt(limit) : 20, offset ? parseInt(offset) : 0);
   }
 
   @Get(':id')
   @ApiOperation({ summary: 'Buscar responsável por ID' })
-    findOne(@Param('id') id: string, @GetUser('id') userId: string, @GetUser('role') role: UserRole) {
+  findOne(@Param('id') id: string, @GetUser('id') userId: string, @GetUser('role') role: UserRole) {
     return this.responsaveisService.findOne(id, userId, role);
   }
 
   @Delete(':id')
-    @Roles(USER_ROLES.ADMINISTRADOR)
+  @Roles(USER_ROLES.ADMINISTRADOR)
   @ApiOperation({ summary: 'Deletar responsável (ADMIN only)' })
-    remove(@Param('id') id: string, @GetUser('role') role: UserRole) {
+  remove(@Param('id') id: string, @GetUser('role') role: UserRole) {
     return this.responsaveisService.remove(id, role);
   }
 }

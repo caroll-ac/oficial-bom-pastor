@@ -1,5 +1,18 @@
-import { Transform, Type } from 'class-transformer';
-import { ArrayMaxSize, ArrayMinSize, ArrayUnique, IsArray, IsDateString, IsEmail, IsNotEmpty, IsOptional, IsString, Matches, MaxLength, ValidateNested } from 'class-validator';
+import { plainToInstance, Transform, Type } from 'class-transformer';
+import {
+  ArrayMaxSize,
+  ArrayMinSize,
+  ArrayUnique,
+  IsArray,
+  IsDateString,
+  IsEmail,
+  IsNotEmpty,
+  IsOptional,
+  IsString,
+  Matches,
+  MaxLength,
+  ValidateNested,
+} from 'class-validator';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { CreateDocumentoDto } from '../../documento/dto/create-documento.dto';
 
@@ -105,5 +118,14 @@ export class CreateMatriculaDto {
   @ArrayUnique((documento: CreateDocumentoDto) => documento?.tipoDocumento)
   @ValidateNested({ each: true })
   @Type(() => CreateDocumentoDto)
+  @Transform(({ value }) => {
+    if (typeof value !== 'string') return value;
+    try {
+      const parsed: unknown = JSON.parse(value);
+      return Array.isArray(parsed) ? plainToInstance(CreateDocumentoDto, parsed) : parsed;
+    } catch {
+      return value;
+    }
+  })
   documentos: CreateDocumentoDto[];
 }

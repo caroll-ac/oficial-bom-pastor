@@ -51,14 +51,6 @@ export function Footer() {
                   Área do Catequista
                 </Link>
               </li>
-              <li>
-                <Link
-                  to="/lojinha"
-                  className="transition-colors hover:text-gold"
-                >
-                  Lojinha
-                </Link>
-              </li>
             </ul>
           </div>
 

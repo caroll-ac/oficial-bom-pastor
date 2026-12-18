@@ -7,22 +7,36 @@ import { S3StorageService } from '../../common/storage/s3-storage.service';
 
 @Injectable()
 export class CatequizandosService {
-  constructor(private prisma: PrismaService, private storage: S3StorageService) {}
+  constructor(
+    private prisma: PrismaService,
+    private storage: S3StorageService,
+  ) {}
 
   private async signDocuments<T extends { documentos: Array<{ fileUrl: string | null }> }>(child: T): Promise<T> {
     return {
       ...child,
-      documentos: await Promise.all(child.documentos.map(async (doc) => ({
-        ...doc,
-        fileUrl: doc.fileUrl && /^(pre-matriculas|renovacoes)\//.test(doc.fileUrl)
-          ? await this.storage.getStoredFileUrl(doc.fileUrl)
-          : doc.fileUrl,
-      }))),
+      documentos: await Promise.all(
+        child.documentos.map(async (doc) => ({
+          ...doc,
+          fileUrl:
+            doc.fileUrl && /^(pre-matriculas|renovacoes)\//.test(doc.fileUrl)
+              ? await this.storage.getStoredFileUrl(doc.fileUrl)
+              : doc.fileUrl,
+        })),
+      ),
     };
   }
 
-  async findAll(turmaId?: string, responsavelId?: string, userId?: string, userRole?: UserRole, limit: number = 20, offset: number = 0, semTurma?: boolean) {
-    let where: any = {};
+  async findAll(
+    turmaId?: string,
+    responsavelId?: string,
+    userId?: string,
+    userRole?: UserRole,
+    limit: number = 20,
+    offset: number = 0,
+    semTurma?: boolean,
+  ) {
+    const where: any = {};
 
     if (semTurma) {
       where.turmaId = null;

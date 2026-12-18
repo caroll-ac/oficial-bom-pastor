@@ -93,6 +93,7 @@ export default function Sobre() {
   const [galleryExpanded, setGalleryExpanded] = useState(false);
   const [photos, setPhotos] = useState<PublicPhoto[]>([]);
   const [loadingPhotos, setLoadingPhotos] = useState(true);
+  const [photosError, setPhotosError] = useState(false);
 
   useEffect(() => {
     const loadPhotos = async () => {
@@ -101,17 +102,11 @@ export default function Sobre() {
       try {
         const response = await fetchPublic(API_ROUTES.photosPublic);
 
-        if (!response.ok) {
-          setPhotos([]);
-          return;
-        }
+        if (!response.ok) throw new Error("Falha ao carregar fotos públicas.");
 
         const data = await response.json();
-        const list = Array.isArray(data?.photos)
-          ? data.photos
-          : Array.isArray(data)
-            ? data
-            : [];
+        const list = Array.isArray(data?.photos) ? data.photos : data;
+        if (!Array.isArray(list)) throw new Error("Resposta da galeria inválida.");
 
         setPhotos(
           list.map((item: any) => ({
@@ -124,7 +119,7 @@ export default function Sobre() {
         );
       } catch (error) {
         console.error("Erro ao carregar fotos públicas:", error);
-        setPhotos([]);
+        setPhotosError(true);
       } finally {
         setLoadingPhotos(false);
       }
@@ -498,6 +493,12 @@ export default function Sobre() {
                   Carregando momentos especiais...
                 </CardContent>
               </Card>
+            ) : photosError ? (
+              <Card>
+                <CardContent role="alert" className="p-6 text-center text-destructive">
+                  A galeria está indisponível no momento.
+                </CardContent>
+              </Card>
             ) : visiblePhotos.length === 0 ? (
               <Card>
                 <CardContent className="p-6 text-center text-muted-foreground">
@@ -596,9 +597,6 @@ export default function Sobre() {
               Ser catequista é ser um instrumento de salvação de almas. 
             </p>
             <div className="flex flex-col items-center justify-center gap-4 sm:flex-row">
-              <Button variant="gold" size="xl" asChild>
-                <Link to="/inscricao">Seja Catequista</Link>
-              </Button>
               <Button variant="heroOutline" size="xl" asChild>
                 <Link to="/login">Entrar no Portal</Link>
               </Button>

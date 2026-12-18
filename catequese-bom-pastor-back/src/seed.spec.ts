@@ -20,7 +20,10 @@ describe('seed de desenvolvimento', () => {
   };
   let prisma: { $transaction: jest.Mock };
   let client: PrismaClient;
-  let usuarios: Map<string, { id: bigint; ativo: boolean; primeiroAcesso: boolean; senha: string; perfis: { perfilId: bigint }[] }>;
+  let usuarios: Map<
+    string,
+    { id: bigint; ativo: boolean; primeiroAcesso: boolean; senha: string; perfis: { perfilId: bigint }[] }
+  >;
 
   beforeEach(() => {
     const perfis = new Map<string, bigint>();
@@ -30,24 +33,29 @@ describe('seed de desenvolvimento', () => {
     let id = 0n;
     const nextId = () => ++id;
     tx = {
-      perfil: { upsert: jest.fn(async ({ where }) => {
-        if (!perfis.has(where.nome)) perfis.set(where.nome, nextId());
-        return { id: perfis.get(where.nome) };
-      }) },
+      perfil: {
+        upsert: jest.fn(async ({ where }) => {
+          if (!perfis.has(where.nome)) perfis.set(where.nome, nextId());
+          return { id: perfis.get(where.nome) };
+        }),
+      },
       usuario: {
         findUnique: jest.fn(async ({ where }) => usuarios.get(where.email) ?? null),
         upsert: jest.fn(async ({ where, create }) => {
           if (!usuarios.has(where.email)) {
             usuarios.set(where.email, {
-              id: nextId(), ativo: create.ativo, primeiroAcesso: create.primeiroAcesso,
-              senha: create.senha, perfis: [{ perfilId: create.perfis.create.perfilId }],
+              id: nextId(),
+              ativo: create.ativo,
+              primeiroAcesso: create.primeiroAcesso,
+              senha: create.senha,
+              perfis: [{ perfilId: create.perfis.create.perfilId }],
             });
           }
           return usuarios.get(where.email);
         }),
       },
       etapaCatequetica: {
-        findMany: jest.fn(async ({ where }) => etapas.has(where.nome) ? [etapas.get(where.nome)] : []),
+        findMany: jest.fn(async ({ where }) => (etapas.has(where.nome) ? [etapas.get(where.nome)] : [])),
         create: jest.fn(async ({ data }) => {
           const etapa = { id: nextId() };
           etapas.set(data.nome, etapa);
@@ -56,7 +64,9 @@ describe('seed de desenvolvimento', () => {
         upsert: jest.fn(async ({ where }) => ({ id: where.id })),
       },
       matricula: {
-        findMany: jest.fn(async ({ where }) => matriculas.has(where.observacao) ? [matriculas.get(where.observacao)] : []),
+        findMany: jest.fn(async ({ where }) =>
+          matriculas.has(where.observacao) ? [matriculas.get(where.observacao)] : [],
+        ),
         create: jest.fn(async ({ data }) => {
           const matricula = { id: nextId() };
           matriculas.set(data.observacao, matricula);
@@ -86,25 +96,43 @@ describe('seed de desenvolvimento', () => {
     expect(tx.matricula.create).toHaveBeenCalledTimes(3);
     const [pendente, aguardando, aprovada] = tx.matricula.create.mock.calls.map(([args]) => args.data);
     expect(pendente).toMatchObject({
-      status: 'PENDENTE', responsavelNome: 'Ana Souza', catequizandoNome: 'Lucas Souza',
+      status: 'PENDENTE',
+      responsavelNome: 'Ana Souza',
+      catequizandoNome: 'Lucas Souza',
       documentos: { create: [{ tipoDocumento: 'CERTIDAO_NASCIMENTO' }, { tipoDocumento: 'COMPROVANTE_ENDERECO' }] },
       decisoes: { create: [] },
     });
     expect(aguardando).toMatchObject({
-      status: 'AGUARDANDO_COORDENADOR', responsavelNome: 'Carlos Oliveira', catequizandoNome: 'Mariana Oliveira',
-      decisoes: { create: [{ etapa: 'SECRETARIA', usuarioId: usuarios.get('secretaria@catequese.com')!.id, resultado: 'DOCUMENTACAO_OK' }] },
+      status: 'AGUARDANDO_COORDENADOR',
+      responsavelNome: 'Carlos Oliveira',
+      catequizandoNome: 'Mariana Oliveira',
+      decisoes: {
+        create: [
+          {
+            etapa: 'SECRETARIA',
+            usuarioId: usuarios.get('secretaria@catequese.com')!.id,
+            resultado: 'DOCUMENTACAO_OK',
+          },
+        ],
+      },
     });
     expect(aprovada).toMatchObject({
-      status: 'APROVADA', dataAprovacao: expect.any(Date), responsavelNome: 'Fernanda Lima',
-      catequizandoNome: 'Pedro Lima', decisoes: { create: [
-        { etapa: 'SECRETARIA', usuarioId: usuarios.get('secretaria@catequese.com')!.id },
-        { etapa: 'COORDENADOR', usuarioId: usuarios.get('coordenador@catequese.com')!.id, resultado: 'APROVADA' },
-      ] },
+      status: 'APROVADA',
+      dataAprovacao: expect.any(Date),
+      responsavelNome: 'Fernanda Lima',
+      catequizandoNome: 'Pedro Lima',
+      decisoes: {
+        create: [
+          { etapa: 'SECRETARIA', usuarioId: usuarios.get('secretaria@catequese.com')!.id },
+          { etapa: 'COORDENADOR', usuarioId: usuarios.get('coordenador@catequese.com')!.id, resultado: 'APROVADA' },
+        ],
+      },
     });
     expect(aguardando.documentos.create).toHaveLength(3);
     expect(aprovada.documentos.create).toHaveLength(3);
     expect(prisma.$transaction).toHaveBeenCalledWith(expect.any(Function), {
-      isolationLevel: Prisma.TransactionIsolationLevel.Serializable, timeout: 30000,
+      isolationLevel: Prisma.TransactionIsolationLevel.Serializable,
+      timeout: 30000,
     });
   }, 30000);
 
@@ -119,7 +147,11 @@ describe('seed de desenvolvimento', () => {
 
   it('recusa usuário existente incompatível em vez de alterar senha ou perfil', async () => {
     usuarios.set('admin@catequese.com', {
-      id: 99n, ativo: false, primeiroAcesso: false, senha: 'hash', perfis: [],
+      id: 99n,
+      ativo: false,
+      primeiroAcesso: false,
+      senha: 'hash',
+      perfis: [],
     });
     await expect(seed(client, env)).rejects.toThrow('credenciais ou perfil diferentes');
     expect(tx.matricula.create).not.toHaveBeenCalled();

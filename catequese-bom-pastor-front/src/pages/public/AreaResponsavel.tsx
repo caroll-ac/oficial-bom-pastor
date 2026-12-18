@@ -7,9 +7,12 @@ import { api } from "@/lib/api";
 import { API_ROUTES } from "@/lib/routes";
 import { PARENT_NAV_ITEMS } from "@/lib/sidebarNavItems";
 
-type Child = { id: string; nome: string; turma: string | null };
-type Event = { id: string; titulo: string; data: string; horaInicio: string | null; local: string | null; turma: { nome: string } | null };
-type Photo = { id: string; title: string; description: string | null; imageUrl: string };
+type Child = {
+  id: string; nome: string; turma: string | null; dataNascimento: string;
+  endereco: string | null; telefoneEmergencia: string | null;
+  matricula: { id: string; status: string; etapa: string } | null;
+};
+type Event = { id: string; titulo: string; descricao: string | null; dataEvento: string; local: string | null; obrigatorio: boolean | null; turma: { nome: string } | null };
 
 export function MeusCatequizandos() {
   const [children, setChildren] = useState<Child[]>([]);
@@ -27,7 +30,13 @@ export function MeusCatequizandos() {
     {error && <p role="alert" className="text-destructive">{error}</p>}
     {loading ? <p>Carregando...</p> : !error && children.length === 0 ? <p>Nenhum catequizando cadastrado. Entre em contato com a coordenação.</p> :
       children.map((child) => <Card key={child.id}><CardHeader><CardTitle>{child.nome}</CardTitle></CardHeader>
-        <CardContent>Turma: {child.turma || "Ainda não alocado"}</CardContent></Card>)}
+        <CardContent className="space-y-1">
+          <p>Turma: {child.turma || "Ainda não alocado"}</p>
+          <p>Nascimento: {new Date(child.dataNascimento).toLocaleDateString("pt-BR", { timeZone: "UTC" })}</p>
+          {child.endereco && <p>Endereço: {child.endereco}</p>}
+          {child.telefoneEmergencia && <p>Telefone de emergência: {child.telefoneEmergencia}</p>}
+          {child.matricula && <p>Matrícula: {child.matricula.status} — {child.matricula.etapa}</p>}
+        </CardContent></Card>)}
     <Button asChild><Link to="/pais/renovacao">Solicitar ou acompanhar rematrícula</Link></Button>
   </DashboardShell>;
 }
@@ -48,29 +57,11 @@ export function CronogramaResponsavel() {
     {error && <p role="alert" className="text-destructive">{error}</p>}
     {loading ? <p>Carregando...</p> : !error && events.length === 0 ? <p>Nenhum evento encontrado.</p> :
       events.map((event) => <Card key={event.id}><CardHeader><CardTitle>{event.titulo}</CardTitle></CardHeader>
-        <CardContent>{new Date(event.data).toLocaleDateString("pt-BR", { timeZone: "UTC" })}{event.horaInicio && ` — ${event.horaInicio}`}{event.local && ` — ${event.local}`}{event.turma && ` — ${event.turma.nome}`}</CardContent></Card>)}
-  </DashboardShell>;
-}
-
-export function GaleriaResponsavel() {
-  const [photos, setPhotos] = useState<Photo[]>([]);
-  const [error, setError] = useState("");
-  const [loading, setLoading] = useState(true);
-  useEffect(() => {
-    api.get(API_ROUTES.photosPublic).then(async (response) => {
-      if (!response.ok) throw new Error("Não foi possível carregar a galeria.");
-      const data: { photos: Photo[] } = await response.json();
-      setPhotos(data.photos);
-    }).catch((err: unknown) => setError(err instanceof Error ? err.message : "Falha de conexão."))
-      .finally(() => setLoading(false));
-  }, []);
-  return <DashboardShell items={PARENT_NAV_ITEMS} title="Galeria" description="Fotos publicadas pela coordenação.">
-    {error && <p role="alert" className="text-destructive">{error}</p>}
-    {loading ? <p>Carregando...</p> : !error && photos.length === 0 ? <p>Nenhuma foto publicada.</p> :
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">{photos.map((photo) => <Card key={photo.id}>
-        <CardHeader><CardTitle>{photo.title}</CardTitle></CardHeader>
-        <CardContent><img className="w-full rounded-md object-cover" src={photo.imageUrl} alt={photo.title} />
-          {photo.description && <p className="mt-2">{photo.description}</p>}</CardContent>
-      </Card>)}</div>}
+        <CardContent className="space-y-1">
+          <p>{new Date(event.dataEvento).toLocaleString("pt-BR")}{event.local && ` — ${event.local}`}</p>
+          <p>{event.turma ? `Turma: ${event.turma.nome}` : "Evento geral"}</p>
+          {event.descricao && <p>{event.descricao}</p>}
+          {event.obrigatorio && <p>Presença obrigatória</p>}
+        </CardContent></Card>)}
   </DashboardShell>;
 }

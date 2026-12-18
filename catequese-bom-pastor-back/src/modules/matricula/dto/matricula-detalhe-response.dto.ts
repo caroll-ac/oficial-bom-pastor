@@ -19,6 +19,9 @@ export class DocumentoMatriculaResponseDto {
 
   @ApiProperty({ type: String, format: 'date-time', nullable: true })
   dataEnvio: Date | null;
+
+  @ApiProperty()
+  arquivoDisponivel: boolean;
 }
 
 export class AnaliseSecretariaResponseDto {

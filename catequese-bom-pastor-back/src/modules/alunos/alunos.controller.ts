@@ -57,13 +57,23 @@ export class CatequizandosController {
 
   @Patch(':id')
   @ApiOperation({ summary: 'Atualizar catequizando' })
-  update(@Param('id') id: string, @Body() dto: UpdateCatequizandoDto, @GetUser('id') userId: string, @GetUser('role') role: UserRole) {
+  update(
+    @Param('id') id: string,
+    @Body() dto: UpdateCatequizandoDto,
+    @GetUser('id') userId: string,
+    @GetUser('role') role: UserRole,
+  ) {
     return this.catequizandosService.update(id, dto, userId, role);
   }
 
   @Put(':id/turma')
   @ApiOperation({ summary: 'Atualizar turma do catequizando' })
-  updateTurma(@Param('id') id: string, @Body('turmaId') turmaId: string, @GetUser('id') userId: string, @GetUser('role') role: UserRole) {
+  updateTurma(
+    @Param('id') id: string,
+    @Body('turmaId') turmaId: string,
+    @GetUser('id') userId: string,
+    @GetUser('role') role: UserRole,
+  ) {
     return this.catequizandosService.updateTurma(id, turmaId ?? null, userId, role);
   }
 

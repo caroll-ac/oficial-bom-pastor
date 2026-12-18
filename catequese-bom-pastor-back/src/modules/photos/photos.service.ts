@@ -78,7 +78,8 @@ export class PhotosService {
         where: { id },
         data: {
           title: dto.title?.trim() ?? photo.title,
-          description: dto.description === undefined ? photo.description : this.normalizeOptionalString(dto.description),
+          description:
+            dto.description === undefined ? photo.description : this.normalizeOptionalString(dto.description),
           isActive: dto.isActive === undefined ? photo.isActive : this.normalizeBoolean(dto.isActive, photo.isActive),
           ...(uploaded
             ? {

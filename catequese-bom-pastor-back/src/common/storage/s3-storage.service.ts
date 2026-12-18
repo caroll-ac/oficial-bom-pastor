@@ -1,6 +1,13 @@
 import { Injectable, InternalServerErrorException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { CreateBucketCommand, DeleteObjectCommand, GetObjectCommand, HeadBucketCommand, PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
+import {
+  CreateBucketCommand,
+  DeleteObjectCommand,
+  GetObjectCommand,
+  HeadBucketCommand,
+  PutObjectCommand,
+  S3Client,
+} from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import { randomUUID } from 'crypto';
 
@@ -25,12 +32,8 @@ export class S3StorageService {
     this.endpoint = this.configService.get<string>('S3_ENDPOINT') || undefined;
     this.publicEndpoint = this.configService.get<string>('S3_PUBLIC_ENDPOINT') || undefined;
 
- 
-
     const accessKeyId = this.configService.get<string>('S3_ACCESS_KEY_ID') || '';
     const secretAccessKey = this.configService.get<string>('S3_SECRET_ACCESS_KEY') || '';
-
-    
 
     this.client = new S3Client({
       region: this.region,
@@ -62,7 +65,22 @@ export class S3StorageService {
     return uploaded.url;
   }
 
-  async uploadBufferDocument(buffer: Buffer, mimeType: string, folder: string, documentLabel: string): Promise<UploadedStorageFile> {
+  async uploadBufferDocument(
+    buffer: Buffer,
+    mimeType: string,
+    folder: string,
+    documentLabel: string,
+  ): Promise<UploadedStorageFile> {
+    const key = await this.uploadPrivateBufferDocument(buffer, mimeType, folder, documentLabel);
+    return { key, url: await this.buildFileUrl(key) };
+  }
+
+  async uploadPrivateBufferDocument(
+    buffer: Buffer,
+    mimeType: string,
+    folder: string,
+    documentLabel: string,
+  ): Promise<string> {
     this.ensureS3Config();
     await this.ensureBucketExists();
 
@@ -83,10 +101,7 @@ export class S3StorageService {
       throw new InternalServerErrorException('Falha ao enviar arquivo para o storage');
     }
 
-    return {
-      key,
-      url: await this.buildFileUrl(key),
-    };
+    return key;
   }
 
   async deleteObject(key: string) {
@@ -163,50 +178,46 @@ export class S3StorageService {
   }
 
   async getFileUrl(key: string): Promise<string> {
-  this.ensureS3Config();
-  return this.buildFileUrl(key);
-}
+    this.ensureS3Config();
+    return this.buildFileUrl(key);
+  }
 
   async getPrivateFileUrl(key: string): Promise<string> {
     this.ensureS3Config();
-    return getSignedUrl(
-      this.publicClient ?? this.client,
-      new GetObjectCommand({ Bucket: this.bucket, Key: key }),
-      { expiresIn: 60 * 15 },
-    );
+    return getSignedUrl(this.publicClient ?? this.client, new GetObjectCommand({ Bucket: this.bucket, Key: key }), {
+      expiresIn: 60 * 15,
+    });
   }
 
-async getStoredFileUrl(location: string): Promise<string> {
-  let key = location;
+  async getStoredFileUrl(location: string): Promise<string> {
+    let key = location;
 
-  if (location.startsWith('s3://')) {
-    const prefix = `s3://${this.bucket}/`;
-    if (!location.startsWith(prefix)) {
-      throw new InternalServerErrorException('Bucket do documento inválido');
+    if (location.startsWith('s3://')) {
+      const prefix = `s3://${this.bucket}/`;
+      if (!location.startsWith(prefix)) {
+        throw new InternalServerErrorException('Bucket do documento inválido');
+      }
+      key = location.slice(prefix.length);
+    } else if (/^https?:\/\//i.test(location)) {
+      const url = new URL(location);
+      const configuredEndpoints = [this.endpoint, this.publicEndpoint].filter(Boolean);
+
+      if (!configuredEndpoints.some((endpoint) => new URL(endpoint).origin === url.origin)) {
+        throw new InternalServerErrorException('Endereço do documento não corresponde ao storage configurado');
+      }
+
+      const marker = `/${this.bucket}/`;
+      const index = url.pathname.indexOf(marker);
+
+      if (index < 0) {
+        throw new InternalServerErrorException('Endereço do documento inválido');
+      }
+
+      key = decodeURIComponent(url.pathname.slice(index + marker.length));
     }
-    key = location.slice(prefix.length);
-  } else if (/^https?:\/\//i.test(location)) {
-    const url = new URL(location);
-    const configuredEndpoints = [this.endpoint, this.publicEndpoint].filter(Boolean);
 
-    if (!configuredEndpoints.some((endpoint) => new URL(endpoint).origin === url.origin)) {
-      throw new InternalServerErrorException(
-        'Endereço do documento não corresponde ao storage configurado',
-      );
-    }
-
-    const marker = `/${this.bucket}/`;
-    const index = url.pathname.indexOf(marker);
-
-    if (index < 0) {
-      throw new InternalServerErrorException('Endereço do documento inválido');
-    }
-
-    key = decodeURIComponent(url.pathname.slice(index + marker.length));
-  }
-
-  return this.getFileUrl(key);
-}// Remover a seção de doação.
+    return this.getFileUrl(key);
+  } // Remover a seção de doação.
 
   private async buildFileUrl(key: string): Promise<string> {
     const endpoint = this.publicEndpoint || this.endpoint;

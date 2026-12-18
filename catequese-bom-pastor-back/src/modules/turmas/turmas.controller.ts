@@ -16,49 +16,48 @@ export class TurmasController {
   constructor(private readonly turmasService: TurmasService) {}
 
   @Get()
-  @ApiOperation({ summary: 'Listar turmas' })
+  @ApiOperation({ summary: 'Listar turmas (filtrado por perfil)' })
   @ApiQuery({ name: 'limit', required: false, type: Number })
   @ApiQuery({ name: 'offset', required: false, type: Number })
   findAll(
+    @GetUser('id') userId: string,
+    @GetUser('role') userRole: UserRole,
     @Query('limit') limit?: string,
     @Query('offset') offset?: string,
   ) {
-    return this.turmasService.findAll(
-      limit ? parseInt(limit) : 20,
-      offset ? parseInt(offset) : 0,
-    );
+    return this.turmasService.findAll(limit ? parseInt(limit) : 20, offset ? parseInt(offset) : 0, userRole, userId);
   }
 
   @Post()
   @Roles(USER_ROLES.ADMINISTRADOR)
-  @ApiOperation({ summary: 'Criar turma' })
+  @ApiOperation({ summary: 'Criar turma (ADMIN only)' })
   create(@Body() dto: CreateTurmaDto, @GetUser('id') userId: string, @GetUser('role') role: UserRole) {
     return this.turmasService.create(dto, userId, role);
   }
 
   @Get(':id')
-  @ApiOperation({ summary: 'Buscar turma por ID' })
-  findOne(@Param('id') id: string) {
-    return this.turmasService.findOne(id);
+  @ApiOperation({ summary: 'Buscar turma por ID (com validação de acesso)' })
+  findOne(@Param('id') id: string, @GetUser('id') userId: string, @GetUser('role') userRole: UserRole) {
+    return this.turmasService.findOne(id, userRole, userId);
   }
 
   @Patch(':id')
   @Roles(USER_ROLES.ADMINISTRADOR)
-  @ApiOperation({ summary: 'Atualizar turma' })
+  @ApiOperation({ summary: 'Atualizar turma (ADMIN only)' })
   update(@Param('id') id: string, @Body() dto: UpdateTurmaDto, @GetUser('role') role: UserRole) {
     return this.turmasService.update(id, dto, role);
   }
 
   @Delete(':id')
   @Roles(USER_ROLES.ADMINISTRADOR)
-  @ApiOperation({ summary: 'Deletar turma (ADMIN only)' })
+  @ApiOperation({ summary: 'Inativar turma (soft delete via ativa=false)' })
   remove(@Param('id') id: string, @GetUser('role') role: UserRole) {
     return this.turmasService.remove(id, role);
   }
 
   @Get(':id/catequizandos')
-  @ApiOperation({ summary: 'Listar catequizandos da turma' })
-  getCatequizandos(@Param('id') id: string) {
-    return this.turmasService.getCatequizandos(id);
+  @ApiOperation({ summary: 'Listar catequizandos da turma (com validação de acesso)' })
+  getCatequizandos(@Param('id') id: string, @GetUser('id') userId: string, @GetUser('role') userRole: UserRole) {
+    return this.turmasService.getCatequizandos(id, userRole, userId);
   }
 }

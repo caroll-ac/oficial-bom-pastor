@@ -4,6 +4,7 @@ import { Link, useLocation } from "react-router-dom";
 import { DashboardShell } from "@/components/layout/DashboardShell";
 import { HistoricoAnalisesSecretaria, type AnaliseSecretaria } from "@/components/matriculas/HistoricoAnalisesSecretaria";
 import { OperacoesDocumentos } from "@/components/matriculas/OperacoesDocumentos";
+import { ArquivoDocumento } from "@/components/matriculas/ArquivoDocumento";
 import { MatriculaStatusBadge } from "@/components/matriculas/MatriculaStatusBadge";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -50,6 +51,7 @@ interface DocumentoResponse {
   id: string;
   nomeArquivo: string;
   tipoDocumento: string;
+  arquivoDisponivel: boolean;
   status: string;
   parecer: string | null;
   dataEnvio: string | null;
@@ -458,6 +460,7 @@ export default function SecretariaMatriculasPage() {
                                 <Dado label="Data de envio" valor={formatarData(d.dataEnvio)} />
                                 <Dado label="Parecer" valor={d.parecer ?? ""} />
                               </dl>
+                              <ArquivoDocumento key={`${d.id}-${d.dataEnvio}`} matriculaId={detalhe.protocolo} documentoId={d.id} disponivel={d.arquivoDisponivel} />
                             </li>
                           );
                         })}

@@ -1,6 +1,18 @@
 import { Body, Controller, Delete, Get, Param, Patch, Post, Put, UploadedFiles, UseInterceptors } from '@nestjs/common';
 import { FileFieldsInterceptor } from '@nestjs/platform-express';
-import { IsDateString, IsIn, IsInt, IsOptional, IsString, Matches, Max, MaxLength, Min, MinLength } from 'class-validator';
+import {
+  IsBoolean,
+  IsDateString,
+  IsIn,
+  IsInt,
+  IsOptional,
+  IsString,
+  Matches,
+  Max,
+  MaxLength,
+  Min,
+  MinLength,
+} from 'class-validator';
 import { Type } from 'class-transformer';
 import { GetUser } from '../../common/decorators/get-user.decorator';
 import { Roles } from '../../common/decorators/roles.decorator';
@@ -37,6 +49,10 @@ class ObservacaoDto {
   @MinLength(1)
   @MaxLength(1000)
   observacao: string;
+
+  @IsOptional()
+  @IsBoolean()
+  visivelResponsavel?: boolean;
 }
 
 class PeriodoDto {
@@ -62,6 +78,12 @@ export class RenovacoesController {
     return this.service.periodo();
   }
 
+  @Get(':id/meus-documentos')
+  @Roles(USER_ROLES.RESPONSAVEL)
+  meusDocumentos(@Param('id') id: string, @GetUser('id') userId: string) {
+    return this.service.myDocuments(id, userId);
+  }
+
   @Put('periodo')
   @Roles(USER_ROLES.ADMINISTRADOR)
   definirPeriodo(@Body() dto: PeriodoDto) {
@@ -82,21 +104,28 @@ export class RenovacoesController {
 
   @Post()
   @Roles(USER_ROLES.RESPONSAVEL)
-  @UseInterceptors(FileFieldsInterceptor([
-    { name: 'comprovantePix', maxCount: 1 },
-    { name: 'certificadoBatismo', maxCount: 1 },
-    { name: 'comprovanteEndereco', maxCount: 1 },
-    { name: 'certidaoNascimento', maxCount: 1 },
-  ], { limits: { fileSize: 5 * 1024 * 1024, files: 4 } }))
+  @UseInterceptors(
+    FileFieldsInterceptor(
+      [
+        { name: 'comprovantePix', maxCount: 1 },
+        { name: 'certificadoBatismo', maxCount: 1 },
+        { name: 'comprovanteEndereco', maxCount: 1 },
+        { name: 'certidaoNascimento', maxCount: 1 },
+      ],
+      { limits: { fileSize: 5 * 1024 * 1024, files: 4 } },
+    ),
+  )
   create(@GetUser('id') userId: string, @Body() dto: CreateRenovacaoDto, @UploadedFiles() files: RenewalFiles) {
     return this.service.create(userId, dto.catequizandoId, dto.ano, files);
   }
 
   @Post(':id/documentos')
   @Roles(USER_ROLES.ADMINISTRADOR, USER_ROLES.SECRETARIA, USER_ROLES.COORDENADOR)
-  @UseInterceptors(FileFieldsInterceptor([{ name: 'documento', maxCount: 1 }], {
-    limits: { fileSize: 5 * 1024 * 1024, files: 1 },
-  }))
+  @UseInterceptors(
+    FileFieldsInterceptor([{ name: 'documento', maxCount: 1 }], {
+      limits: { fileSize: 5 * 1024 * 1024, files: 1 },
+    }),
+  )
   adicionarDocumento(
     @Param('id') id: string,
     @GetUser('id') userId: string,
@@ -108,9 +137,11 @@ export class RenovacoesController {
 
   @Put(':id/documentos/:tipo')
   @Roles(USER_ROLES.ADMINISTRADOR, USER_ROLES.SECRETARIA, USER_ROLES.COORDENADOR)
-  @UseInterceptors(FileFieldsInterceptor([{ name: 'documento', maxCount: 1 }], {
-    limits: { fileSize: 5 * 1024 * 1024, files: 1 },
-  }))
+  @UseInterceptors(
+    FileFieldsInterceptor([{ name: 'documento', maxCount: 1 }], {
+      limits: { fileSize: 5 * 1024 * 1024, files: 1 },
+    }),
+  )
   substituirDocumento(
     @Param('id') id: string,
     @Param('tipo') tipo: string,
@@ -122,12 +153,8 @@ export class RenovacoesController {
 
   @Post(':id/observacoes')
   @Roles(USER_ROLES.ADMINISTRADOR, USER_ROLES.SECRETARIA, USER_ROLES.COORDENADOR)
-  registrarObservacao(
-    @Param('id') id: string,
-    @GetUser('id') userId: string,
-    @Body() dto: ObservacaoDto,
-  ) {
-    return this.service.registerObservation(id, userId, dto.observacao);
+  registrarObservacao(@Param('id') id: string, @GetUser('id') userId: string, @Body() dto: ObservacaoDto) {
+    return this.service.registerObservation(id, userId, dto.observacao, dto.visivelResponsavel);
   }
 
   @Patch(':id')

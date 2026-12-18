@@ -2,7 +2,6 @@ import bomPastor from "@/assets/bom-pastor.jpg";
 import { MainLayout } from "@/components/layout/MainLayout";
 import { Button } from "@/components/ui/button";
 import { API_ROUTES } from "@/lib/routes";
-import { PIX_KEY, PIX_RECIPIENT } from "@/lib/contact";
 import { fetchPublic } from "@/lib/api";
 import {
   Card,
@@ -12,58 +11,14 @@ import {
   CardTitle,
 } from "@/components/ui/card";
 import {
-  Bell,
   BookOpen,
-  Calendar,
-  Camera,
   ChevronDown,
   ChevronRight,
   Clock,
   Cross,
-  Upload,
-  Users,
 } from "lucide-react";
 import { Link } from "react-router-dom";
 import { useEffect, useState } from "react";
-
-const features = [
-  {
-    icon: Users,
-    title: "Área dos Pais",
-    description:
-      "Acompanhe o progresso dos seus filhos, receba notificações e acesse informações importantes.",
-  },
-  {
-    icon: BookOpen,
-    title: "Material de Estudo",
-    description:
-      "Acesse apostilas, vídeos de formação e recursos organizados por nível de catequese.",
-  },
-  {
-    icon: Calendar,
-    title: "Cronograma de Eventos",
-    description:
-      "Fique por dentro de todos os eventos, celebrações e datas importantes.",
-  },
-  {
-    icon: Bell,
-    title: "Notificações",
-    description:
-      "Receba avisos importantes, recados dos catequistas e lembretes de eventos.",
-  },
-  {
-    icon: Upload,
-    title: "Documentação Online",
-    description:
-      "Envie documentos de matrícula e renovação de forma prática e segura.",
-  },
-  {
-    icon: Camera,
-    title: "Galeria de Fotos",
-    description:
-      "Veja os momentos especiais das turmas e celebrações da catequese.",
-  },
-];
 
 interface UpcomingEvent {
   id: string;
@@ -71,8 +26,10 @@ interface UpcomingEvent {
   month: string;
   title: string;
   time: string;
-  description: string;
+  description: string | null;
 }
+
+type PublicEvent = { id: string; titulo: string; descricao: string | null; dataEvento: string };
 
 const levels = [
   {
@@ -123,46 +80,46 @@ export default function Index() {
   const [expandedLevel, setExpandedLevel] = useState<number | null>(null);
   const [upcomingEvents, setUpcomingEvents] = useState<UpcomingEvent[]>([]);
   const [loadingUpcomingEvents, setLoadingUpcomingEvents] = useState(true);
+  const [eventsError, setEventsError] = useState(false);
 
   useEffect(() => {
     const loadUpcomingEvents = async () => {
       setLoadingUpcomingEvents(true);
 
       try {
-        const response = await fetchPublic(`${API_ROUTES.cronogramaEventosPublicos}?limit=6`);
+        const response = await fetchPublic(API_ROUTES.cronogramaEventosPublicos);
 
-        if (!response.ok) {
-          setUpcomingEvents([]);
-          return;
-        }
+        if (!response.ok) throw new Error("Falha ao carregar eventos públicos.");
 
-        const data = await response.json();
-        const eventos = Array.isArray(data?.eventos) ? data.eventos : [];
+        const data: { eventos: PublicEvent[] } = await response.json();
+        if (!Array.isArray(data.eventos)) throw new Error("Resposta de eventos inválida.");
 
-        const mapped = eventos.map((event: any) => {
-          const rawDate = new Date(event?.data);
-          const validDate = Number.isNaN(rawDate.getTime()) ? new Date() : rawDate;
+        const mapped = data.eventos.map((event) => {
+          const validDate = new Date(event.dataEvento);
+          if (typeof event.id !== "string" || typeof event.titulo !== "string" || Number.isNaN(validDate.getTime())) {
+            throw new Error("Dados de evento inválidos.");
+          }
 
           return {
-            id: String(event?.id || Math.random().toString(36).slice(2, 10)),
+            id: event.id,
             date: String(validDate.getDate()).padStart(2, "0"),
             month: validDate
               .toLocaleString("pt-BR", { month: "short" })
               .replace(".", "")
               .toUpperCase(),
-            title: String(event?.titulo || "Evento da Comunidade"),
+            title: event.titulo,
             time: validDate.toLocaleTimeString("pt-BR", {
               hour: "2-digit",
               minute: "2-digit",
             }),
-            description: String(event?.descricao || "Evento da comunidade paroquial."),
+            description: event.descricao,
           } satisfies UpcomingEvent;
         });
 
         setUpcomingEvents(mapped);
       } catch (error) {
         console.error("Erro ao carregar próximos eventos:", error);
-        setUpcomingEvents([]);
+        setEventsError(true);
       } finally {
         setLoadingUpcomingEvents(false);
       }
@@ -342,7 +299,15 @@ export default function Index() {
               </Card>
             )}
 
-            {!loadingUpcomingEvents && upcomingEvents.length === 0 && (
+            {!loadingUpcomingEvents && eventsError && (
+              <Card>
+                <CardContent role="alert" className="p-6 text-center text-destructive">
+                  Não foi possível carregar os próximos eventos. Tente novamente mais tarde.
+                </CardContent>
+              </Card>
+            )}
+
+            {!loadingUpcomingEvents && !eventsError && upcomingEvents.length === 0 && (
               <Card>
                 <CardContent className="p-6 text-center text-muted-foreground">
                   Nenhum próximo evento da comunidade disponível no momento.

@@ -47,11 +47,7 @@ export class PreMatriculasController {
   @ApiBody({
     schema: {
       type: 'object',
-<<<<<<< HEAD:catequese-bom-pastor-back/src/modules/pre-matriculas/pre-matriculas.controller.ts
       required: ['nomeCatequizando', 'dataNascimento', 'email', 'telefone', 'aceiteTermos', 'certificadoBatismo', 'comprovanteEndereco', 'certidaoDeNascimento'],
-=======
-      required: ['nomeCatequizando', 'dataNascimento', 'email', 'telefone'],
->>>>>>> origin/correcoes-afonso:back/src/modules/pre-matriculas/pre-matriculas.controller.ts
       properties: {
         aceiteTermos: { type: 'string', example: 'true' },
         nomeCatequizando: { type: 'string', example: 'Joao da Silva' },

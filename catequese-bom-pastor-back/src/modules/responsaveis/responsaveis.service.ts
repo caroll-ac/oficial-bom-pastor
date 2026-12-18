@@ -13,14 +13,12 @@ export class ResponsaveisService {
           _count: {
             select: {
               catequizandos: true,
-              inscricoes: true,
-              pagamentos: true,
             },
           },
         },
         take: limit,
         skip: offset,
-        orderBy: { criadoEm: 'desc' },
+        orderBy: { id: 'desc' },
       }),
       this.prisma.responsavel.count(),
     ]);
@@ -30,20 +28,13 @@ export class ResponsaveisService {
 
   async findOne(id: string, userId?: string, userRole?: UserRole) {
     const responsavel = await this.prisma.responsavel.findUnique({
-      where: { id },
+      where: { id: BigInt(id) },
       include: {
         catequizandos: {
           include: {
             turma: true,
           },
         },
-        inscricoes: {
-          include: {
-            turma: true,
-            catequizando: true,
-          },
-        },
-        pagamentos: true,
       },
     });
 
@@ -52,11 +43,33 @@ export class ResponsaveisService {
     }
 
     // RESPONSAVEL só pode ver próprios dados
-    if (userRole === USER_ROLES.RESPONSAVEL && responsavel.id !== userId) {
+    if (userRole === USER_ROLES.RESPONSAVEL && BigInt(responsavel.id) !== BigInt(userId)) {
       throw new ForbiddenException('You can only view your own data');
     }
 
     return responsavel;
+  }
+
+  async getFilhos(responsavelId: string) {
+    const filhos = await this.prisma.catequizando.findMany({
+      where: { responsavelId: BigInt(responsavelId) },
+      select: {
+        id: true,
+        nome: true,
+        dataNascimento: true,
+        turmaId: true,
+        situacao: true,
+        turma: {
+          select: {
+            id: true,
+            nome: true,
+          },
+        },
+      },
+      orderBy: { nome: 'asc' },
+    });
+
+    return filhos;
   }
 
   async remove(id: string, userRole: UserRole) {
@@ -64,13 +77,13 @@ export class ResponsaveisService {
       throw new ForbiddenException('Only admins can delete responsaveis');
     }
 
-    const responsavel = await this.prisma.responsavel.findUnique({ where: { id } });
+    const responsavel = await this.prisma.responsavel.findUnique({ where: { id: BigInt(id) } });
 
     if (!responsavel) {
       throw new NotFoundException('Responsavel not found');
     }
 
-    await this.prisma.responsavel.delete({ where: { id } });
+    await this.prisma.responsavel.delete({ where: { id: BigInt(id) } });
 
     return { message: 'Responsavel deleted successfully' };
   }

@@ -9,7 +9,9 @@ async function bootstrap() {
   const isDevelopment = (process.env.NODE_ENV || 'development') !== 'production';
 
   const frontendUrls = process.env.FRONTEND_URLS
-    ? process.env.FRONTEND_URLS.split(',').map((url) => url.trim()).filter(Boolean)
+    ? process.env.FRONTEND_URLS.split(',')
+        .map((url) => url.trim())
+        .filter(Boolean)
     : [];
 
   const allowedOrigins = frontendUrls.length

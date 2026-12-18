@@ -1,51 +1,59 @@
-import { IsString, IsInt, IsOptional, Min, Max } from 'class-validator';
+import { IsString, IsInt, IsOptional, Min, Max, IsNotEmpty } from 'class-validator';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { Transform } from 'class-transformer';
 
 export class CreateTurmaDto {
-  @ApiProperty()
+  @ApiProperty({ description: 'Nome da turma' })
   @IsString()
+  @IsNotEmpty()
   nome: string;
 
-  @ApiProperty()
+  @ApiProperty({ description: 'Ano/ciclo da turma (1-3)', example: 1 })
   @IsInt()
   @Min(1)
   @Max(3)
   ano: number;
 
-  @ApiPropertyOptional()
+  @ApiProperty({
+    description: 'ID da etapa catequética',
+    example: '1',
+  })
+  @IsString()
+  @IsNotEmpty()
+  @Transform(({ value }) => String(value))
+  etapaId: string;
+
+  @ApiPropertyOptional({ description: 'Horário da turma (ex: 14:30)' })
   @IsOptional()
   @IsString()
   horario?: string;
 
-  @ApiPropertyOptional()
+  @ApiPropertyOptional({ description: 'Local/sala da turma' })
   @IsOptional()
   @IsString()
-  sala?: string;
-
+  local?: string;
 }
 
 export class UpdateTurmaDto {
-  @ApiPropertyOptional()
+  @ApiPropertyOptional({ description: 'Nome da turma' })
   @IsOptional()
   @IsString()
   nome?: string;
 
-  @ApiPropertyOptional()
+  @ApiPropertyOptional({ description: 'Ano/ciclo da turma (1-3)', example: 1 })
   @IsOptional()
   @IsInt()
   @Min(1)
   @Max(3)
   ano?: number;
 
-  @ApiPropertyOptional()
+  @ApiPropertyOptional({ description: 'Horário da turma (ex: 14:30)' })
   @IsOptional()
   @IsString()
   horario?: string;
 
-  @ApiPropertyOptional()
+  @ApiPropertyOptional({ description: 'Local/sala da turma' })
   @IsOptional()
   @IsString()
-  sala?: string;
-
+  local?: string;
 }
-

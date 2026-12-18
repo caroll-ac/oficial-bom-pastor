@@ -84,8 +84,8 @@ function formatarData(value: string) {
 export default function MatriculaPage() {
   const [etapa, setEtapa] = useState(0);
   const [usarMesmoTelefone, setUsarMesmoTelefone] = useState(false);
-  const [arquivos, setArquivos] = useState<Record<DocumentKey, string>>({
-    nascimento: "", batismo: "", residencia: "",
+  const [arquivos, setArquivos] = useState<Record<DocumentKey, File | null>>({
+    nascimento: null, batismo: null, residencia: null,
   });
   const [niveis, setNiveis] = useState<z.infer<typeof etapaSchema>[]>([]);
   const [carregandoNiveis, setCarregandoNiveis] = useState(true);
@@ -140,8 +140,8 @@ export default function MatriculaPage() {
       setErroDocumentos("Certidão de Nascimento e Comprovante de Residência são obrigatórios. O Certificado de Batismo é opcional.");
       return;
     }
-    if (etapa === 2 && documentos.some(({ key }) => arquivos[key].length > 255)) {
-      setErroDocumentos("O nome do arquivo deve ter no máximo 255 caracteres.");
+    if (etapa === 2 && documentos.some(({ key }) => arquivos[key] && (arquivos[key]!.name.length > 255 || arquivos[key]!.size > 5 * 1024 * 1024))) {
+      setErroDocumentos("Cada arquivo deve ter até 5 MB e nome de até 255 caracteres.");
       return;
     }
     setErroDocumentos("");
@@ -158,8 +158,8 @@ export default function MatriculaPage() {
       setEtapa(2);
       return;
     }
-    if (documentos.some(({ key }) => arquivos[key].length > 255)) {
-      setErroDocumentos("O nome do arquivo deve ter no máximo 255 caracteres.");
+    if (documentos.some(({ key }) => arquivos[key] && (arquivos[key]!.name.length > 255 || arquivos[key]!.size > 5 * 1024 * 1024))) {
+      setErroDocumentos("Cada arquivo deve ter até 5 MB e nome de até 255 caracteres.");
       setEtapa(2);
       return;
     }
@@ -184,12 +184,20 @@ export default function MatriculaPage() {
       observacao: values.observacoes || null,
       documentos: documentos
         .filter(({ key }) => arquivos[key])
-        .map(({ key, tipoDocumento }) => ({ nomeArquivo: arquivos[key], tipoDocumento })),
+        .map(({ key, tipoDocumento }) => ({ nomeArquivo: arquivos[key]!.name.trim(), tipoDocumento })),
     };
+    const formData = new FormData();
+    Object.entries(payload).forEach(([key, value]) => {
+      if (value !== null) formData.append(key, key === "documentos" ? JSON.stringify(value) : String(value));
+    });
+    documentos.forEach(({ key, tipoDocumento }) => {
+      const file = arquivos[key];
+      if (file) formData.append(tipoDocumento, file);
+    });
     enviandoRef.current = true;
     setErroEnvio("");
     try {
-      const response = await api.postPublic(API_ROUTES.matriculas, payload);
+      const response = await api.postPublic(API_ROUTES.matriculas, formData);
       if (!response.ok) {
         if (response.status >= 500) {
           setErroEnvio(`O servidor retornou erro ${response.status} e não foi possível confirmar a matrícula. Consulte a secretaria antes de tentar novamente.`);
@@ -245,7 +253,7 @@ export default function MatriculaPage() {
             </CardHeader>
             <CardContent className="space-y-4">
               <p role="status">Número da matrícula: <strong className="font-mono">{numeroMatricula}</strong></p>
-              <p className="text-sm text-muted-foreground">Guarde esse número. Apenas os nomes dos documentos foram registrados; os arquivos não foram enviados.</p>
+              <p className="text-sm text-muted-foreground">Guarde esse número para acompanhar a solicitação.</p>
               <Button asChild><Link to="/">Voltar à Home</Link></Button>
             </CardContent>
           </Card>
@@ -264,7 +272,7 @@ export default function MatriculaPage() {
             <p className="mt-3 text-muted-foreground">Para matricular uma criança, preencha as informações em quatro etapas. Para rematricular uma criança já cadastrada, <Link to="/login" className="text-primary underline">entre na área dos pais</Link>.</p>
           </div>
           <div className="mb-6 rounded-lg border border-gold/40 bg-gold-light/30 p-4 text-sm" role="note">
-            A matrícula e os nomes dos documentos serão registrados. Os arquivos não serão enviados nem armazenados; consulte a secretaria sobre a entrega dos documentos.
+            Envie arquivos PDF, JPG, PNG ou WEBP de até 5 MB cada.
           </div>
           <ol aria-label="Etapas da matrícula" className="mb-8 grid grid-cols-2 gap-3 sm:grid-cols-4">
             {etapas.map((titulo, index) => (
@@ -329,12 +337,12 @@ export default function MatriculaPage() {
                       <Card key={key} variant="flat" className="border border-border bg-muted/20">
                         <CardContent className="space-y-3 p-4">
                           <div className="flex items-center gap-2 font-medium"><FileText className="h-5 w-5 text-primary" /><Label htmlFor={`documento-${key}`}>{label}{obrigatorio ? " *" : " (opcional)"}</Label></div>
-                          <Input id={`documento-${key}`} type="file" onChange={(event) => {
-                            const nome = event.target.files?.[0]?.name ?? "";
-                            setArquivos((atuais) => ({ ...atuais, [key]: nome }));
-                            setErroDocumentos(nome.length > 255 ? "O nome do arquivo deve ter no máximo 255 caracteres." : "");
+                          <Input id={`documento-${key}`} type="file" accept=".pdf,.jpg,.jpeg,.png,.webp" onChange={(event) => {
+                            const arquivo = event.target.files?.[0] ?? null;
+                            setArquivos((atuais) => ({ ...atuais, [key]: arquivo }));
+                            setErroDocumentos(arquivo && (arquivo.name.length > 255 || arquivo.size > 5 * 1024 * 1024) ? "Cada arquivo deve ter até 5 MB e nome de até 255 caracteres." : "");
                           }} />
-                          <p className="break-all text-sm text-muted-foreground">{arquivos[key] ? `Selecionado: ${arquivos[key]}` : "Nenhum arquivo selecionado"}</p>
+                          <p className="break-all text-sm text-muted-foreground">{arquivos[key] ? `Selecionado: ${arquivos[key]!.name}` : "Nenhum arquivo selecionado"}</p>
                         </CardContent>
                       </Card>
                     ))}
@@ -353,7 +361,7 @@ export default function MatriculaPage() {
                       { label: "Endereço", value: dados.endereco }, { label: "Telefone de emergência", value: dados.telefoneEmergencia },
                       { label: "Nível catequético", value: niveis.find((nivel) => nivel.id === dados.nivelCatequetico)?.nome ?? "" }, { label: "Observações", value: dados.observacoes },
                     ]} /></section>
-                    <section className="space-y-4 rounded-lg border p-4"><h2 className="font-display text-xl font-semibold">Documentos</h2><Resumo items={documentos.map(({ key, label, obrigatorio }) => ({ label: obrigatorio ? label : `${label} (opcional)`, value: arquivos[key] || "Não selecionado" }))} /></section>
+                    <section className="space-y-4 rounded-lg border p-4"><h2 className="font-display text-xl font-semibold">Documentos</h2><Resumo items={documentos.map(({ key, label, obrigatorio }) => ({ label: obrigatorio ? label : `${label} (opcional)`, value: arquivos[key]?.name || "Não selecionado" }))} /></section>
                   </div>
                 )}
                 <div className="flex flex-col-reverse gap-3 border-t pt-6 sm:flex-row sm:justify-between">

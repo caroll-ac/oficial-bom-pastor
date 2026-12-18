@@ -65,38 +65,28 @@ export default function Login() {
         throw new Error("Resposta de login inválida");
       }
       
-      login(data.user.role, data.accessToken, data.refreshToken, data.user);
+      const role = login(data.user.role, data.accessToken, data.refreshToken, data.user);
       
       toast({
         title: "Login realizado!",
         description: `Bem-vindo(a), ${data.user.nome}!`,
       });
 
-      // Redireciona baseado no role (normalizar para minúsculas)
-      const role = String(data.user.role || "").toLowerCase().trim();
-
-      if (
-        role === "admin" ||
-        role === "administrador" ||
-        role === "adminstrador"
-      ) {
+      if (role === "admin") {
         navigate("/admin");
       } else if (role === "secretaria") {
         navigate("/secretaria/matriculas");
       } else if (role === "coordenador") {
         navigate("/coordenador/matriculas");
-      } else if (
-        role === "catequista" ||
-        role === "catechist"
-      ) {
+      } else if (role === "catequista") {
         navigate("/catequista");
       } else {
         navigate("/pais");
       }
-    } catch (error: any) {
+    } catch (error: unknown) {
       toast({
         title: "Erro ao fazer login",
-        description: error.message || "Verifique suas credenciais e tente novamente.",
+        description: error instanceof Error ? error.message : "Verifique suas credenciais e tente novamente.",
         variant: "destructive",
       });
     } finally {
