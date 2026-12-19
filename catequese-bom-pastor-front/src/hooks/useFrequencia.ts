@@ -1,12 +1,52 @@
+import { fetchWithAuth } from '@/lib/api';
 import { useState, useCallback } from 'react';
 import { useToast } from './use-toast';
 
-export interface Encontro {
+export interface EncontroChamada {
   id: string;
-  dataEncontro: string;
-  conteudo?: string;
   turmaId: string;
-  turmaNome: string;
+  data: string;
+  tema?: string | null;
+  conteudo?: { id: string; titulo: string } | null;
+  cancelado?: boolean;
+  chamada: { situacao: 'PENDENTE' | 'PARCIAL' | 'CONCLUIDA'; registrados: number; esperados: number };
+  // presenca null = ainda sem registro (pendente); AUSENTE só aparece quando a falta foi registrada
+  catequizandos: Array<{ id: string; nome: string; presenca: 'PRESENTE' | 'AUSENTE' | 'JUSTIFICADO' | null }>;
+}
+
+export type Encontro = EncontroChamada;
+
+export interface EstatisticasTurma {
+  turma: { id: string; nome: string; totalCatequizandos: number };
+  totalEncontros: number;
+  encontrosCancelados: number;
+  chamadas: { pendentes: number; parciais: number; concluidas: number };
+  totalRegistros: number;
+  presentes: number;
+  ausentes: number;
+  justificados: number;
+  percentualPresenca: number;
+  percentualFaltas: number;
+  percentualJustificados: number;
+  porCatequizando: Array<{
+    catequizandoId: string;
+    nome: string;
+    presentes: number;
+    ausentes: number;
+    justificados: number;
+    total: number;
+    percentualPresenca: number;
+  }>;
+}
+
+async function mensagemDoServidor(response: Response, padrao: string) {
+  try {
+    const corpo = await response.json();
+    const mensagem = Array.isArray(corpo?.message) ? corpo.message.join(' ') : corpo?.message;
+    return typeof mensagem === 'string' && mensagem ? mensagem : padrao;
+  } catch {
+    return padrao;
+  }
 }
 
 export interface Frequencia {
@@ -15,7 +55,8 @@ export interface Frequencia {
   catequizandoNome: string;
   encontroId: string;
   status: 'PRESENTE' | 'AUSENTE' | 'JUSTIFICADO';
-  dataRegistro: string;
+  dataRegistro: string | null;
+  encontroData?: string;
   justificativa?: string;
 }
 
@@ -31,6 +72,7 @@ export function useFrequencia(options: UseFrequenciaOptions = {}) {
   const [error, setError] = useState<string | null>(null);
   const [encontros, setEncontros] = useState<Encontro[]>([]);
   const [frequencias, setFrequencias] = useState<Frequencia[]>([]);
+  const [estatisticas, setEstatisticas] = useState<EstatisticasTurma | null>(null);
 
   const listarEncontros = useCallback(
     async (turmaId?: string, limit: number = 20, offset: number = 0) => {
@@ -42,19 +84,22 @@ export function useFrequencia(options: UseFrequenciaOptions = {}) {
         params.append('limit', limit.toString());
         params.append('offset', offset.toString());
 
-        const response = await fetch(`${apiUrl}/encontros?${params}`, {
+        const response = await fetchWithAuth(`${apiUrl}/encontros?${params}`, {
           method: 'GET',
           headers: {
             'Content-Type': 'application/json',
-            Authorization: `Bearer ${localStorage.getItem('token')}`,
           },
         });
 
-        if (!response.ok) throw new Error('Erro ao listar encontros');
+        if (!response.ok) throw new Error(await mensagemDoServidor(response, 'Erro ao listar encontros'));
 
         const data = await response.json();
-        setEncontros(data);
-        return data;
+        // a API devolve { total, encontros }; encontros cancelados não aceitam chamada
+        const lista: EncontroChamada[] = (Array.isArray(data) ? data : (data?.encontros ?? [])).filter(
+          (e: EncontroChamada) => !e.cancelado,
+        );
+        setEncontros(lista);
+        return lista;
       } catch (err) {
         const message = err instanceof Error ? err.message : 'Erro desconhecido';
         setError(message);
@@ -72,16 +117,15 @@ export function useFrequencia(options: UseFrequenciaOptions = {}) {
       setLoading(true);
       setError(null);
       try {
-        const response = await fetch(`${apiUrl}/registrar`, {
+        const response = await fetchWithAuth(`${apiUrl}/registrar`, {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
-            Authorization: `Bearer ${localStorage.getItem('token')}`,
           },
           body: JSON.stringify({ encontroId, presencas }),
         });
 
-        if (!response.ok) throw new Error('Erro ao registrar frequência');
+        if (!response.ok) throw new Error(await mensagemDoServidor(response, 'Erro ao registrar frequência'));
 
         const data = await response.json();
         toast({ title: 'Sucesso', description: 'Frequência registrada com sucesso' });
@@ -99,7 +143,7 @@ export function useFrequencia(options: UseFrequenciaOptions = {}) {
   );
 
   const listarFrequenciaTurma = useCallback(
-    async (turmaId: string, limit: number = 20, offset: number = 0) => {
+    async (turmaId: string, limit: number = 100, offset: number = 0) => {
       setLoading(true);
       setError(null);
       try {
@@ -107,19 +151,19 @@ export function useFrequencia(options: UseFrequenciaOptions = {}) {
         params.append('limit', limit.toString());
         params.append('offset', offset.toString());
 
-        const response = await fetch(`${apiUrl}/turma/${turmaId}?${params}`, {
+        const response = await fetchWithAuth(`${apiUrl}/turma/${turmaId}/registros?${params}`, {
           method: 'GET',
           headers: {
             'Content-Type': 'application/json',
-            Authorization: `Bearer ${localStorage.getItem('token')}`,
           },
         });
 
-        if (!response.ok) throw new Error('Erro ao listar frequências');
+        if (!response.ok) throw new Error(await mensagemDoServidor(response, 'Erro ao listar frequências'));
 
         const data = await response.json();
-        setFrequencias(data);
-        return data;
+        const lista: Frequencia[] = data?.frequencias ?? [];
+        setFrequencias(lista);
+        return lista;
       } catch (err) {
         const message = err instanceof Error ? err.message : 'Erro desconhecido';
         setError(message);
@@ -127,6 +171,26 @@ export function useFrequencia(options: UseFrequenciaOptions = {}) {
         return [];
       } finally {
         setLoading(false);
+      }
+    },
+    [apiUrl, toast],
+  );
+
+  const carregarEstatisticasTurma = useCallback(
+    async (turmaId: string) => {
+      setError(null);
+      try {
+        const response = await fetchWithAuth(`${apiUrl}/turma/${turmaId}/estatisticas`, { method: 'GET' });
+        if (!response.ok) throw new Error(await mensagemDoServidor(response, 'Erro ao carregar estatísticas'));
+        const data: EstatisticasTurma = await response.json();
+        setEstatisticas(data);
+        return data;
+      } catch (err) {
+        const message = err instanceof Error ? err.message : 'Erro desconhecido';
+        setError(message);
+        toast({ title: 'Erro', description: message, variant: 'destructive' });
+        setEstatisticas(null);
+        return null;
       }
     },
     [apiUrl, toast],
@@ -142,11 +206,10 @@ export function useFrequencia(options: UseFrequenciaOptions = {}) {
         params.append('limit', limit.toString());
         params.append('offset', offset.toString());
 
-        const response = await fetch(`${apiUrl}/catequizando/${catequizandoId}?${params}`, {
+        const response = await fetchWithAuth(`${apiUrl}/catequizando/${catequizandoId}?${params}`, {
           method: 'GET',
           headers: {
             'Content-Type': 'application/json',
-            Authorization: `Bearer ${localStorage.getItem('token')}`,
           },
         });
 
@@ -172,11 +235,10 @@ export function useFrequencia(options: UseFrequenciaOptions = {}) {
       setLoading(true);
       setError(null);
       try {
-        const response = await fetch(`${apiUrl}/${frequenciaId}`, {
+        const response = await fetchWithAuth(`${apiUrl}/${frequenciaId}`, {
           method: 'PATCH',
           headers: {
             'Content-Type': 'application/json',
-            Authorization: `Bearer ${localStorage.getItem('token')}`,
           },
           body: JSON.stringify({ status, motivo }),
         });
@@ -203,6 +265,8 @@ export function useFrequencia(options: UseFrequenciaOptions = {}) {
     error,
     encontros,
     frequencias,
+    estatisticas,
+    carregarEstatisticasTurma,
     listarEncontros,
     registrarFrequencia,
     listarFrequenciaTurma,

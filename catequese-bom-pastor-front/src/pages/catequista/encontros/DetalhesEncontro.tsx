@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
+import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { useEncontros, EncontroCatequetico } from '@/hooks/useEncontros';
@@ -17,6 +17,9 @@ import {
 
 export function DetalhesEncontroPage() {
   const navigate = useNavigate();
+  // Tela compartilhada: a rota define o perfil (/catequista, /coordenador ou /pais) e a API filtra os dados.
+  const listaRota = `/${useLocation().pathname.split('/')[1]}/encontros`;
+  const ehResponsavel = listaRota.startsWith('/pais');
   const { id } = useParams<{ id: string }>();
   const { loading, error, encontroAtual, obterEncontro } = useEncontros();
   const [encontro, setEncontro] = useState<EncontroCatequetico | null>(null);
@@ -55,7 +58,7 @@ export function DetalhesEncontroPage() {
         </div>
         <Button
           className="mt-4"
-          onClick={() => navigate('/catequista/encontros')}
+          onClick={() => navigate(listaRota)}
         >
           Voltar
         </Button>
@@ -73,7 +76,7 @@ export function DetalhesEncontroPage() {
       <Button
         variant="ghost"
         size="sm"
-        onClick={() => navigate('/catequista/encontros')}
+        onClick={() => navigate(listaRota)}
         className="mb-6"
       >
         <ArrowLeft className="w-4 h-4 mr-2" />
@@ -120,6 +123,7 @@ export function DetalhesEncontroPage() {
         </CardContent>
       </Card>
 
+      {!ehResponsavel && (
       <div className="grid grid-cols-1 md:grid-cols-4 gap-4 mb-6">
         <Card>
           <CardHeader className="pb-2">
@@ -172,11 +176,12 @@ export function DetalhesEncontroPage() {
           </CardContent>
         </Card>
       </div>
+      )}
 
       {encontro.frequencias && encontro.frequencias.length > 0 && (
         <Card>
           <CardHeader>
-            <CardTitle>Frequências</CardTitle>
+            <CardTitle>{ehResponsavel ? 'Frequência dos meus filhos' : 'Frequências'}</CardTitle>
           </CardHeader>
           <CardContent>
             <div className="border rounded-lg overflow-hidden">
@@ -190,7 +195,7 @@ export function DetalhesEncontroPage() {
                 <TableBody>
                   {encontro.frequencias.map((freq, idx) => (
                     <TableRow key={idx}>
-                      <TableCell>{freq.catequizandoId}</TableCell>
+                      <TableCell>{freq.nomeCatequizando ?? freq.catequizandoId}</TableCell>
                       <TableCell>
                         <span
                           className={`px-2 py-1 rounded-full text-xs font-semibold ${

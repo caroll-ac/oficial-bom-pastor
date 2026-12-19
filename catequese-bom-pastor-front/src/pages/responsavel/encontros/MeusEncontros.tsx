@@ -1,3 +1,4 @@
+import { fetchWithAuth } from '@/lib/api';
 import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -32,10 +33,7 @@ export function ResponsavelEncontrosPage() {
 
   const carregarFilhos = async () => {
     try {
-      const response = await fetch('/api/responsavel/filhos', {
-        headers: {
-          Authorization: `Bearer ${localStorage.getItem('token')}`,
-        },
+      const response = await fetchWithAuth('/api/responsavel/filhos', {
       });
 
       if (!response.ok) return;
@@ -48,7 +46,7 @@ export function ResponsavelEncontrosPage() {
   };
 
   const handleViewEncontro = (encontroId: string) => {
-    navigate(`/responsavel/encontros/${encontroId}`);
+    navigate(`/pais/encontros/${encontroId}`);
   };
 
   return (
@@ -58,7 +56,7 @@ export function ResponsavelEncontrosPage() {
           <Button
             variant="ghost"
             size="sm"
-            onClick={() => navigate('/responsavel')}
+            onClick={() => navigate('/pais')}
           >
             <ArrowLeft className="w-4 h-4 mr-2" />
             Voltar

@@ -27,7 +27,7 @@ describe('TurmasService', () => {
       {
         catequistaId: BigInt(10),
         turmaId: BigInt(1),
-        catequista: { id: BigInt(10), nome: 'João' },
+        catequista: { id: BigInt(7), usuarioId: BigInt(10), nome: 'João' },
       },
     ],
     catequizandos: [],
@@ -107,12 +107,12 @@ describe('TurmasService', () => {
     });
 
     it('should return only CATEQUISTA turmas filtered by userId', async () => {
-      const catequistaId = '10';
+      const usuarioId = '10';
       const mockData = [mockTurma];
       (prisma.turma.findMany as jest.Mock).mockResolvedValue(mockData);
       (prisma.turma.count as jest.Mock).mockResolvedValue(1);
 
-      const result = await service.findAll(20, 0, USER_ROLES.CATEQUISTA, catequistaId);
+      const result = await service.findAll(20, 0, USER_ROLES.CATEQUISTA, usuarioId);
 
       expect(result.total).toBe(1);
       expect(prisma.turma.findMany).toHaveBeenCalledWith(
@@ -121,7 +121,7 @@ describe('TurmasService', () => {
             ativa: true,
             catequistas: {
               some: {
-                catequistaId: BigInt(catequistaId),
+                catequista: { usuarioId: BigInt(usuarioId) },
               },
             },
           },

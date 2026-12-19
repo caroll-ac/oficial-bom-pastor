@@ -20,6 +20,8 @@ import {
   AdministracaoTurmaController,
   AreaCatequistaController,
 } from './area-catequista.controller';
+import { EncontrosService } from '../encontros/encontros.service';
+import { FrequenciaService } from '../frequencia/frequencia.service';
 import { AreaCatequistaService } from './area-catequista.service';
 
 describe('Área do catequista', () => {
@@ -31,7 +33,7 @@ describe('Área do catequista', () => {
     catequista: { findMany: jest.fn(), findFirst: jest.fn() },
     evento: { findMany: jest.fn(), create: jest.fn(), updateMany: jest.fn() },
     encontroCatequetico: { findMany: jest.fn(), findFirst: jest.fn(), create: jest.fn() },
-    frequencia: { upsert: jest.fn() },
+    frequencia: { upsert: jest.fn(), count: jest.fn() },
     disponibilizacaoConteudo: { findMany: jest.fn(), findFirst: jest.fn(), create: jest.fn() },
     conteudoCatequetico: { findMany: jest.fn(), findUnique: jest.fn(), create: jest.fn() },
     materialApoio: { findFirst: jest.fn(), create: jest.fn() },
@@ -46,6 +48,9 @@ describe('Área do catequista', () => {
     const module = await Test.createTestingModule({
       providers: [
         AreaCatequistaService,
+        // Serviços centrais reais: a rota da área do catequista deve delegar a eles, sem regra própria.
+        EncontrosService,
+        FrequenciaService,
         { provide: PrismaService, useValue: prisma },
         { provide: S3StorageService, useValue: storage },
       ],
@@ -89,24 +94,39 @@ describe('Área do catequista', () => {
     );
   });
 
-  it('cria encontro apenas com turma vinculada e conteúdo liberado', async () => {
+  it('cria encontro apenas com turma vinculada e conteúdo liberado, delegando ao serviço central', async () => {
     const dto = { turmaId: '4', conteudoId: '8', data: '2026-12-01T10:00:00Z' };
     prisma.turma.findFirst.mockResolvedValue({ id: 4n });
     prisma.disponibilizacaoConteudo.findFirst.mockResolvedValueOnce(null).mockResolvedValueOnce({ id: 9n });
-    await expect(service.criarEncontro('1', dto)).rejects.toBeInstanceOf(NotFoundException);
+    await expect(service.criarEncontro('1', dto)).rejects.toThrow(new NotFoundException('Conteúdo não liberado.'));
     expect(prisma.encontroCatequetico.create).not.toHaveBeenCalled();
-    prisma.encontroCatequetico.create.mockResolvedValue({ id: 10n });
+    prisma.encontroCatequetico.create.mockResolvedValue({
+      id: 10n,
+      turmaId: 4n,
+      conteudoId: 8n,
+      data: new Date(dto.data),
+      tema: null,
+      observacoes: null,
+      turma: { id: 4n, nome: 'T', _count: { catequizandos: 2 } },
+      conteudo: { id: 8n, titulo: 'C' },
+    });
     await expect(service.criarEncontro('1', dto)).resolves.toEqual({ id: '10' });
     expect(prisma.disponibilizacaoConteudo.findFirst).toHaveBeenCalledWith({
       where: { conteudoId: 8n, ativo: true, catequista: { usuarioId: 1n } },
       select: { id: true },
     });
+    // A chamada nasce pendente: nenhuma frequência é criada junto com o encontro.
+    expect(prisma.encontroCatequetico.create.mock.calls[0][0].data).not.toHaveProperty('frequencias');
+    prisma.turma.findFirst.mockResolvedValue(null);
+    await expect(service.criarEncontro('1', dto)).rejects.toThrow(new NotFoundException('Turma não encontrada.'));
   });
 
   it('rejeita frequência de encontro ou catequizando de outra turma e registros duplicados', async () => {
     const presencas = [{ catequizandoId: '2', status: 'PRESENTE' as const }];
     prisma.encontroCatequetico.findFirst.mockResolvedValueOnce(null).mockResolvedValue({ turmaId: 4n });
-    await expect(service.salvarFrequencia('1', '3', presencas)).rejects.toBeInstanceOf(NotFoundException);
+    await expect(service.salvarFrequencia('1', '3', presencas)).rejects.toThrow(
+      new NotFoundException('Encontro não encontrado.'),
+    );
     prisma.catequizando.count.mockResolvedValue(0);
     await expect(service.salvarFrequencia('1', '3', presencas)).rejects.toBeInstanceOf(BadRequestException);
     await expect(service.salvarFrequencia('1', '3', [...presencas, ...presencas])).rejects.toBeInstanceOf(
@@ -118,17 +138,23 @@ describe('Área do catequista', () => {
   it('persiste frequência no encontro autorizado', async () => {
     prisma.encontroCatequetico.findFirst.mockResolvedValue({ turmaId: 4n });
     prisma.catequizando.count.mockResolvedValue(1);
+    prisma.frequencia.count.mockResolvedValue(1);
     await expect(service.salvarFrequencia('1', '3', [{ catequizandoId: '2', status: 'AUSENTE' }])).resolves.toEqual({
       salvas: 1,
     });
     expect(prisma.encontroCatequetico.findFirst).toHaveBeenCalledWith({
       where: { id: 3n, turma: vinculo },
-      select: { turmaId: true },
+      select: { turmaId: true, observacoes: true },
     });
     expect(prisma.frequencia.upsert).toHaveBeenCalledWith(
       expect.objectContaining({
         where: { catequizandoId_encontroId: { catequizandoId: 2n, encontroId: 3n } },
-        create: { catequizandoId: 2n, encontroId: 3n, status: 'AUSENTE' },
+        create: expect.objectContaining({
+          catequizandoId: 2n,
+          encontroId: 3n,
+          status: 'AUSENTE',
+          dataRegistro: expect.any(Date),
+        }),
       }),
     );
   });

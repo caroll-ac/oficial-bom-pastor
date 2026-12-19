@@ -1,4 +1,4 @@
-import { IsString, IsEnum, IsArray, ValidateNested, IsOptional } from 'class-validator';
+import { ArrayMaxSize, ArrayNotEmpty, IsString, IsEnum, IsArray, ValidateNested, IsOptional } from 'class-validator';
 import { Type } from 'class-transformer';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 
@@ -29,6 +29,8 @@ export class RegistrarFrequenciaDto {
 
   @ApiProperty({ type: [PresencaDto], description: 'Array de presenças' })
   @IsArray()
+  @ArrayNotEmpty()
+  @ArrayMaxSize(500)
   @ValidateNested({ each: true })
   @Type(() => PresencaDto)
   presencas: PresencaDto[];

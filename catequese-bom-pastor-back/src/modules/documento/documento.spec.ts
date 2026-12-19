@@ -6,6 +6,7 @@ import { Test } from '@nestjs/testing';
 import { Prisma } from '@prisma/client';
 import * as request from 'supertest';
 import { USER_ROLES, UserRole } from '../../common/constants/user-roles';
+import { CurrentUserGuard } from '../../common/guards/current-user.guard';
 import { RolesGuard } from '../../common/guards/roles.guard';
 import { PrismaService } from '../../common/prisma/prisma.service';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
@@ -30,7 +31,7 @@ describe('DocumentoModule', () => {
     },
     documento: { create: jest.fn(), update: jest.fn(), findMany: jest.fn(), findFirst: jest.fn() },
     matriculaDecisao: { create: jest.fn() },
-    usuario: { findMany: jest.fn() },
+    usuario: { findMany: jest.fn(), findUnique: jest.fn() },
     catequizando: { findFirst: jest.fn(), create: jest.fn() },
     $queryRaw: jest.fn(),
     $transaction: jest.fn(),
@@ -48,17 +49,25 @@ describe('DocumentoModule', () => {
   const storage = { uploadPrivateBufferDocument: jest.fn(), deleteObject: jest.fn(), getPrivateFileUrl: jest.fn() };
   const attach = (req: request.Test) =>
     req.attach('arquivo', Buffer.from('PDF de teste'), { filename: 'teste.pdf', contentType: 'application/pdf' });
-  const token = (perfis: UserRole[], id = '42') =>
-    jwt.sign({ sub: id, email: 'user@example.com', perfis, tokenUse: 'access' }, { secret: 'test-secret' });
+  const originalJwtSecret = process.env.JWT_SECRET;
+  // Usuários "existentes" no banco simulado; o CurrentUserGuard real relê perfis daqui a cada requisição.
+  const usuarios = new Map<string, UserRole[]>();
+  const token = (perfis: UserRole[], id = '42') => {
+    usuarios.set(id, perfis);
+    return jwt.sign({ sub: id, email: 'user@example.com', perfis, tokenUse: 'access' }, { secret: 'test-secret' });
+  };
   const auth = (perfis: UserRole[], id?: string) => `Bearer ${token(perfis, id)}`;
 
   beforeAll(async () => {
+    // MatriculaModule importa o AuthModule, cuja JwtStrategy lê JWT_SECRET do ambiente real.
+    process.env.JWT_SECRET = 'test-secret';
     const module = await Test.createTestingModule({
       imports: [DocumentoModule, MatriculaModule],
       providers: [
         JwtStrategy,
         { provide: ConfigService, useValue: { get: () => 'test-secret' } },
         { provide: APP_GUARD, useClass: JwtAuthGuard },
+        { provide: APP_GUARD, useClass: CurrentUserGuard },
         { provide: APP_GUARD, useClass: RolesGuard },
       ],
     })
@@ -82,6 +91,13 @@ describe('DocumentoModule', () => {
 
   beforeEach(() => {
     jest.resetAllMocks();
+    usuarios.clear();
+    prisma.usuario.findUnique.mockImplementation(async ({ where }) => {
+      const perfis = usuarios.get(String(where.id));
+      return perfis
+        ? { email: 'user@example.com', ativo: true, primeiroAcesso: false, perfis: perfis.map((nome) => ({ perfil: { nome } })) }
+        : null;
+    });
     storage.uploadPrivateBufferDocument.mockResolvedValue('arquivo-novo');
     storage.deleteObject.mockResolvedValue(undefined);
     storage.getPrivateFileUrl.mockResolvedValue('https://storage.example/assinado');
@@ -115,6 +131,8 @@ describe('DocumentoModule', () => {
   });
 
   afterAll(async () => {
+    if (originalJwtSecret === undefined) delete process.env.JWT_SECRET;
+    else process.env.JWT_SECRET = originalJwtSecret;
     await app.close();
   });
 

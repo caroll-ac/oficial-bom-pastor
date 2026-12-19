@@ -385,6 +385,13 @@ async function main() {
         horario: '15:30',
         local: 'Sala 2',
       },
+      {
+        nome: 'Turma C - Primeira Eucaristia (apoio)',
+        etapa: 'Primeira Eucaristia I',
+        ano: 2026,
+        horario: '16:00',
+        local: 'Sala 3',
+      },
     ];
 
     const turmasIds: bigint[] = [];
@@ -521,6 +528,42 @@ async function main() {
     console.log();
 
     // ═══════════════════════════════════════════════════════════════════════════
+    // 9.1 FILHOS DO RESPONSÁVEL DE HOMOLOGAÇÃO (responsavel@teste.local)
+    //     Filho 1: na Turma A (consulta de turma/encontros/frequência e transferência para a Turma C)
+    //     Filho 2: sem turma (atribuição pela coordenação)
+    // ═══════════════════════════════════════════════════════════════════════════
+    console.log('👧 Criando filhos do responsável de homologação...');
+    const filhosHomologacao = [
+      { nome: 'Filho Homologação 1 (com turma)', turmaId: turmasIds[0] as bigint | null },
+      { nome: 'Filho Homologação 2 (sem turma)', turmaId: null as bigint | null },
+    ];
+    let filhoComTurmaId: bigint | null = null;
+    for (const filho of filhosHomologacao) {
+      const existente = await prisma.catequizando.findFirst({ where: { nome: filho.nome, responsavelId } });
+      if (existente) {
+        console.log(`  ℹ️  Já existe: ${filho.nome}`);
+        if (filho.turmaId) filhoComTurmaId = existente.id;
+        continue;
+      }
+      const criado = await prisma.catequizando.create({
+        data: {
+          responsavelId,
+          turmaId: filho.turmaId,
+          nome: filho.nome,
+          dataNascimento: new Date(2016, 4, 10),
+          sexo: 'F',
+          endereco: 'Rua de Homologação, 100',
+          telefoneEmergencia: '11977770000',
+          situacao: 'ATIVO',
+          dataIngresso: new Date(),
+        },
+      });
+      if (filho.turmaId) filhoComTurmaId = criado.id;
+      console.log(`  ✅ Criado: ${filho.nome}`);
+    }
+    console.log();
+
+    // ═══════════════════════════════════════════════════════════════════════════
     // 10. CRIAR CONTEÚDO CATEQUÉTICO
     // ═══════════════════════════════════════════════════════════════════════════
     console.log('📖 Criando conteúdo catequético...');
@@ -553,6 +596,42 @@ async function main() {
 
       conteudosIds.push(novoConteudo.id);
       console.log(`  ✅ Conteúdo criado: ${conteudo.titulo}`);
+    }
+    console.log();
+
+    // ═══════════════════════════════════════════════════════════════════════════
+    // 10.1 LIBERAR CONTEÚDOS PARA O CATEQUISTA DE HOMOLOGAÇÃO (DisponibilizacaoConteudo)
+    //      Sem a liberação ativa, GET /api/encontros/conteudos devolve lista vazia ao catequista.
+    // ═══════════════════════════════════════════════════════════════════════════
+    console.log('🔓 Liberando conteúdos para o catequista de homologação...');
+    const liberador = usuariosMap.get('admin@teste.local')!;
+    if (catequista) {
+      for (const conteudoId of conteudosIds) {
+        const liberacao = await prisma.disponibilizacaoConteudo.findFirst({
+          where: { conteudoId, catequistaId: catequista.id },
+        });
+
+        if (liberacao) {
+          if (liberacao.ativo !== true) {
+            await prisma.disponibilizacaoConteudo.update({ where: { id: liberacao.id }, data: { ativo: true } });
+            console.log(`  ✅ Liberação reativada (Conteúdo ${conteudoId})`);
+          } else {
+            console.log(`  ℹ️  Liberação já existe (Conteúdo ${conteudoId})`);
+          }
+          continue;
+        }
+
+        await prisma.disponibilizacaoConteudo.create({
+          data: {
+            conteudoId,
+            catequistaId: catequista.id,
+            usuarioLiberadorId: liberador.id,
+            ativo: true,
+            observacao: 'SEED_HOMOLOGACAO',
+          },
+        });
+        console.log(`  ✅ Conteúdo ${conteudoId} liberado ao catequista`);
+      }
     }
     console.log();
 
@@ -647,50 +726,31 @@ async function main() {
     }
     console.log();
 
+    // Frequência do filho do responsável de homologação nos encontros da turma dele
+    if (filhoComTurmaId !== null) {
+      const filhoComTurma = await prisma.catequizando.findUnique({ where: { id: filhoComTurmaId } });
+      for (const encontroId of encontrosIds) {
+        const encontro = await prisma.encontroCatequetico.findUnique({ where: { id: encontroId } });
+        if (!filhoComTurma || encontro?.turmaId !== filhoComTurma.turmaId) continue;
+        const existente = await prisma.frequencia.findUnique({
+          where: { catequizandoId_encontroId: { catequizandoId: filhoComTurmaId, encontroId } },
+        });
+        if (existente) continue;
+        await prisma.frequencia.create({
+          data: { catequizandoId: filhoComTurmaId, encontroId, status: 'PRESENTE', dataRegistro: new Date() },
+        });
+        console.log('  ✅ Frequência criada para o filho do responsável de homologação');
+      }
+      console.log();
+    }
+
     // ═══════════════════════════════════════════════════════════════════════════
     // 13. CRIAR RENOVAÇÃO (SEM FAKE S3 KEYS)
     // ═══════════════════════════════════════════════════════════════════════════
-    console.log('🔄 Criando dados de renovação...');
-    try {
-      for (const catequizandoId of catequizandosIds) {
-        const catequizando = await prisma.catequizando.findUnique({
-          where: { id: catequizandoId },
-          include: { responsavel: true },
-        });
-
-        if (!catequizando?.responsavel) continue;
-
-        const anoAtual = new Date().getFullYear();
-        const existente = await prisma.renovacao.findFirst({
-          where: { catequizandoId, ano: anoAtual },
-        });
-
-        if (existente) {
-          console.log(`  ℹ️  Renovação já existe para ${anoAtual}`);
-          continue;
-        }
-
-        // P1: Sem fake S3 keys - apenas criar renovação sem comprovante fictício
-        await prisma.renovacao.create({
-          data: {
-            catequizandoId,
-            responsavelId: catequizando.responsavel.id,
-            ano: anoAtual,
-            status: 'PENDING',
-            comprovanteKey: null, // P1: Sem fake keys - responsável fará upload real
-            observacoes: 'Renovação de homologação - aguardando comprovante',
-          },
-        });
-
-        console.log(`  ✅ Renovação criada para ${anoAtual}`);
-      }
-    } catch (error: any) {
-      if (error.code === 'P2021' || error.message.includes('no such table')) {
-        console.log('  ⚠️  Tabela de renovação não existe (migration ainda não aplicada)');
-      } else {
-        throw error;
-      }
-    }
+    // Renovacao.comprovanteKey é obrigatório (String não nula) e aponta para um arquivo real no storage.
+    // Sem inventar chave S3, o seed não cria renovações: o responsável de homologação envia o comprovante
+    // de verdade em /pais/renovacao, e o fluxo de rematrícula é testado ponta a ponta pela interface.
+    console.log('🔄 Renovações: não criadas pelo seed (exigem comprovante real; use /pais/renovacao).');
     console.log();
 
     // ═══════════════════════════════════════════════════════════════════════════
@@ -718,10 +778,10 @@ async function main() {
     console.log(`  • ${catequizandosIds.length} Catequizandos ativos`);
     console.log(`  • ${turmasIds.length} Turmas criadas`);
     console.log(`  • 1 Catequista vinculado`);
-    console.log(`  • ${conteudosIds.length} Conteúdos catequéticos`);
+    console.log(`  • ${conteudosIds.length} Conteúdos catequéticos (todos liberados ao catequista)`);
     console.log(`  • ${encontrosIds.length} Encontros catequéticos`);
     console.log(`  • Frequências criadas para todos os catequizandos`);
-    console.log(`  • Renovações criadas para o ano atual\n`);
+    console.log(`  • Renovações: criar pela interface (comprovante real)\n`);
 
     console.log('🔗 RELACIONAMENTOS:');
     console.log(`  • Catequista vinculado a todas as turmas`);

@@ -1,3 +1,4 @@
+import { fetchWithAuth } from '@/lib/api';
 import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -10,7 +11,7 @@ import {
 } from '@/components/ui/select';
 import { Button } from '@/components/ui/button';
 import { FrequenciaForm } from '@/components/frequencia';
-import { useFrequencia } from '@/hooks/useFrequencia';
+import { useFrequencia, type EncontroChamada } from '@/hooks/useFrequencia';
 import { AlertCircle, ArrowLeft } from 'lucide-react';
 
 interface Turma {
@@ -26,12 +27,7 @@ interface Catequizando {
   etapa?: string;
 }
 
-interface Encontro {
-  id: string;
-  dataEncontro: string;
-  conteudo?: string;
-  turmaId: string;
-}
+type Encontro = EncontroChamada;
 
 export function RegistrarFrequenciaPage() {
   const navigate = useNavigate();
@@ -54,21 +50,17 @@ export function RegistrarFrequenciaPage() {
     } else {
       setCatequizandos([]);
     }
-  }, [turmaId]);
+  }, [turmaId, turmas]);
 
   const carregarTurmas = async () => {
     try {
       setTurmasLoading(true);
-      const response = await fetch('/api/turmas', {
-        headers: {
-          Authorization: `Bearer ${localStorage.getItem('token')}`,
-        },
-      });
+      const response = await fetchWithAuth('/api/area-catequista/turmas');
 
       if (!response.ok) throw new Error('Erro ao carregar turmas');
 
       const data = await response.json();
-      setTurmas(data);
+      setTurmas(Array.isArray(data) ? data : (data?.turmas ?? []));
     } catch (err) {
       console.error('Erro ao carregar turmas:', err);
     } finally {
@@ -85,23 +77,20 @@ export function RegistrarFrequenciaPage() {
     }
   };
 
-  const carregarCatequizandos = async () => {
-    if (!turmaId) return;
-    try {
-      const response = await fetch(`/api/turmas/${turmaId}/catequizandos`, {
-        headers: {
-          Authorization: `Bearer ${localStorage.getItem('token')}`,
-        },
-      });
-
-      if (!response.ok) throw new Error('Erro ao carregar catequizandos');
-
-      const data = await response.json();
-      setCatequizandos(data);
-    } catch (err) {
-      console.error('Erro ao carregar catequizandos:', err);
-    }
+  const carregarCatequizandos = () => {
+    // A lista de catequizandos já vem junto com cada turma de /api/area-catequista/turmas.
+    const turma = turmas.find((item) => String(item.id) === String(turmaId)) as
+      | (Turma & { catequizandos?: Catequizando[] })
+      | undefined;
+    setCatequizandos(turma?.catequizandos ?? []);
   };
+
+  const rotuloChamada = (e: EncontroChamada) =>
+    e.chamada.situacao === 'CONCLUIDA'
+      ? 'chamada concluída'
+      : e.chamada.situacao === 'PARCIAL'
+        ? `chamada parcial (${e.chamada.registrados}/${e.chamada.esperados})`
+        : 'chamada pendente';
 
   const handleSubmitFrequencia = async (
     presencas: Array<{ catequizandoId: string; status: 'PRESENTE' | 'AUSENTE' | 'JUSTIFICADO' }>,
@@ -110,6 +99,8 @@ export function RegistrarFrequenciaPage() {
 
     await registrarFrequencia(encontroSelecionado.id, presencas);
     setEncontroSelecionado(null);
+    // recarrega para refletir a nova situação da chamada (pendente/parcial/concluída)
+    await listarEncontros(turmaId);
   };
 
   return (
@@ -170,7 +161,7 @@ export function RegistrarFrequenciaPage() {
                 <SelectContent>
                   {encontros.map((encontro: any) => (
                     <SelectItem key={encontro.id} value={encontro.id}>
-                      {new Date(encontro.dataEncontro).toLocaleDateString('pt-BR')} - {encontro.conteudo || 'Sem conteúdo'}
+                      {new Date(encontro.data).toLocaleDateString('pt-BR')} - {encontro.tema || encontro.conteudo?.titulo || 'Sem tema'} ({rotuloChamada(encontro)})
                     </SelectItem>
                   ))}
                 </SelectContent>
@@ -182,7 +173,12 @@ export function RegistrarFrequenciaPage() {
 
       {encontroSelecionado && catequizandos.length > 0 && (
         <FrequenciaForm
+          key={encontroSelecionado.id}
           encontroId={encontroSelecionado.id}
+          // presenças já registradas voltam preenchidas; quem está pendente fica sem marcação
+          initialPresencas={encontroSelecionado.catequizandos
+            .filter((c) => c.presenca !== null)
+            .map((c) => ({ catequizandoId: c.id, status: c.presenca as 'PRESENTE' | 'AUSENTE' | 'JUSTIFICADO' }))}
           catequizandos={catequizandos}
           onSubmit={handleSubmitFrequencia}
           onCancel={() => setEncontroSelecionado(null)}

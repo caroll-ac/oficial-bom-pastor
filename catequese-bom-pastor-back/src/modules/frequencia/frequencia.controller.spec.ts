@@ -1,4 +1,12 @@
+import { INestApplication, ValidationPipe } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+import { APP_GUARD } from '@nestjs/core';
+import { JwtService } from '@nestjs/jwt';
 import { Test, TestingModule } from '@nestjs/testing';
+import * as request from 'supertest';
+import { RolesGuard } from '../../common/guards/roles.guard';
+import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
+import { JwtStrategy } from '../auth/strategies/jwt.strategy';
 import { FrequenciaController } from './frequencia.controller';
 import { FrequenciaService } from './frequencia.service';
 import { RegistrarFrequenciaDto, AtualizarFrequenciaDto, StatusFrequencia } from './dto/frequencia.dto';
@@ -128,5 +136,79 @@ describe('FrequenciaController', () => {
       // O decorator @Roles('COORDENADOR', 'ADMINISTRADOR', 'RESPONSAVEL') é aplicado no método
       expect(controller.listarFrequenciaCatequizando).toBeDefined();
     });
+  });
+});
+
+describe('FrequenciaController – permissões por perfil (guards reais)', () => {
+  let app: INestApplication;
+  const service = {
+    listarEncontros: jest.fn().mockResolvedValue({ total: 0, encontros: [] }),
+    registrarFrequencia: jest.fn().mockResolvedValue({ registradas: 1 }),
+    listarFrequenciaTurma: jest.fn().mockResolvedValue({ total: 0, frequencias: [] }),
+    listarFrequenciaCatequizando: jest.fn().mockResolvedValue({}),
+    atualizarFrequencia: jest.fn().mockResolvedValue({ id: '1' }),
+  };
+  const jwt = new JwtService();
+  const token = (perfil: string) =>
+    `Bearer ${jwt.sign({ sub: '1', email: 'a@example.invalid', perfis: [perfil], tokenUse: 'access' }, { secret: 'test-secret' })}`;
+  const http = () => request(app.getHttpServer());
+  const chamada = { encontroId: '3', presencas: [{ catequizandoId: '2', status: 'PRESENTE' }] };
+
+  beforeAll(async () => {
+    const module = await Test.createTestingModule({
+      controllers: [FrequenciaController],
+      providers: [
+        { provide: FrequenciaService, useValue: service },
+        { provide: ConfigService, useValue: { get: () => 'test-secret' } },
+        JwtStrategy,
+        { provide: APP_GUARD, useClass: JwtAuthGuard },
+        { provide: APP_GUARD, useClass: RolesGuard },
+      ],
+    }).compile();
+    app = module.createNestApplication();
+    app.useGlobalPipes(new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true, transform: true }));
+    await app.init();
+  });
+  afterAll(async () => {
+    await app.close();
+  });
+  beforeEach(() => jest.clearAllMocks());
+
+  it('registrar chamada é exclusivo do catequista e exige lista não vazia e status válido', async () => {
+    await http().post('/frequencia/registrar').send(chamada).expect(401);
+    for (const perfil of ['COORDENADOR', 'ADMINISTRADOR', 'RESPONSAVEL', 'SECRETARIA']) {
+      await http().post('/frequencia/registrar').set('Authorization', token(perfil)).send(chamada).expect(403);
+    }
+    await http()
+      .post('/frequencia/registrar')
+      .set('Authorization', token('CATEQUISTA'))
+      .send({ ...chamada, presencas: [] })
+      .expect(400);
+    await http()
+      .post('/frequencia/registrar')
+      .set('Authorization', token('CATEQUISTA'))
+      .send({ ...chamada, presencas: [{ catequizandoId: '2', status: 'TALVEZ' }] })
+      .expect(400);
+    expect(service.registrarFrequencia).not.toHaveBeenCalled();
+    await http().post('/frequencia/registrar').set('Authorization', token('CATEQUISTA')).send(chamada).expect(201);
+    expect(service.registrarFrequencia).toHaveBeenCalledTimes(1);
+  });
+
+  it('consulta por turma é da coordenação; por catequizando inclui o responsável; correção nunca é do responsável', async () => {
+    await http().get('/frequencia/turma/3').set('Authorization', token('SECRETARIA')).expect(403);
+    await http().get('/frequencia/turma/3').set('Authorization', token('RESPONSAVEL')).expect(403);
+    await http().get('/frequencia/turma/3').set('Authorization', token('COORDENADOR')).expect(200);
+    await http().get('/frequencia/catequizando/5').set('Authorization', token('CATEQUISTA')).expect(403);
+    await http().get('/frequencia/catequizando/5').set('Authorization', token('RESPONSAVEL')).expect(200);
+    await http()
+      .patch('/frequencia/1')
+      .set('Authorization', token('RESPONSAVEL'))
+      .send({ status: 'PRESENTE' })
+      .expect(403);
+    await http()
+      .patch('/frequencia/1')
+      .set('Authorization', token('CATEQUISTA'))
+      .send({ status: 'PRESENTE' })
+      .expect(200);
   });
 });

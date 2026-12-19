@@ -1,29 +1,14 @@
-import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { IsBoolean, IsEnum, IsOptional, IsString } from 'class-validator';
+import { ApiProperty } from '@nestjs/swagger';
+import { IsBoolean, IsEnum } from 'class-validator';
+import { TipoDocumento } from '../../documento/dto/create-documento.dto';
 
-export enum TipoDocumentoCatequizando {
-  CERTIDAO_NASCIMENTO = 'CERTIDAO_NASCIMENTO',
-  CPF = 'CPF',
-  CARTEIRA_VACINA = 'CARTEIRA_VACINA',
-}
-
+/** Revisão de um documento já enviado pela matrícula (os arquivos são enviados em POST /matriculas/:id/documentos). */
 export class UpdateCatequizandoDocumentoDto {
-  @ApiProperty({ enum: TipoDocumentoCatequizando })
-  @IsEnum(TipoDocumentoCatequizando)
-  tipo: TipoDocumentoCatequizando;
+  @ApiProperty({ enum: TipoDocumento })
+  @IsEnum(TipoDocumento)
+  tipo: TipoDocumento;
 
-  @ApiPropertyOptional()
-  @IsOptional()
+  @ApiProperty({ description: 'true aprova o documento; false o devolve para PENDENTE' })
   @IsBoolean()
-  status?: boolean;
-
-  @ApiPropertyOptional()
-  @IsOptional()
-  @IsString()
-  uploadDate?: string;
-
-  @ApiPropertyOptional()
-  @IsOptional()
-  @IsString()
-  fileUrl?: string;
+  aprovado: boolean;
 }

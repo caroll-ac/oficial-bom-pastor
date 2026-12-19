@@ -6,10 +6,12 @@ import {
   AdministracaoTurmaController,
   AreaCatequistaController,
 } from './area-catequista.controller';
+import { EncontrosModule } from '../encontros/encontros.module';
+import { FrequenciaModule } from '../frequencia/frequencia.module';
 import { AreaCatequistaService } from './area-catequista.service';
 
 @Module({
-  imports: [PrismaModule],
+  imports: [PrismaModule, EncontrosModule, FrequenciaModule],
   controllers: [AreaCatequistaController, AdministracaoConteudoController, AdministracaoTurmaController],
   providers: [AreaCatequistaService, S3StorageService],
 })

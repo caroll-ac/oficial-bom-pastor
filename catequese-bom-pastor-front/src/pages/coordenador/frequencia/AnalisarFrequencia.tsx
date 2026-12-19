@@ -1,3 +1,4 @@
+import { fetchWithAuth } from '@/lib/api';
 import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -21,7 +22,7 @@ interface Turma {
 
 export function AnalisarFrequenciaPage() {
   const navigate = useNavigate();
-  const { loading, error, frequencias, listarFrequenciaTurma } = useFrequencia();
+  const { loading, error, frequencias, estatisticas, listarFrequenciaTurma, carregarEstatisticasTurma } = useFrequencia();
 
   const [turmas, setTurmas] = useState<Turma[]>([]);
   const [turmaId, setTurmaId] = useState<string>('');
@@ -41,16 +42,13 @@ export function AnalisarFrequenciaPage() {
   const carregarTurmas = async () => {
     try {
       setTurmasLoading(true);
-      const response = await fetch('/api/turmas', {
-        headers: {
-          Authorization: `Bearer ${localStorage.getItem('token')}`,
-        },
-      });
+      const response = await fetchWithAuth('/api/turmas?limit=100');
 
       if (!response.ok) throw new Error('Erro ao carregar turmas');
 
       const data = await response.json();
-      setTurmas(data);
+      // a API devolve { total, turmas }
+      setTurmas(Array.isArray(data) ? data : (data?.turmas ?? []));
     } catch (err) {
       console.error('Erro ao carregar turmas:', err);
     } finally {
@@ -61,45 +59,22 @@ export function AnalisarFrequenciaPage() {
   const carregarFrequencias = async () => {
     if (!turmaId) return;
     try {
-      await listarFrequenciaTurma(turmaId);
+      await Promise.all([listarFrequenciaTurma(turmaId), carregarEstatisticasTurma(turmaId)]);
     } catch (err) {
       console.error('Erro ao carregar frequências:', err);
     }
   };
 
-  const calcularEstatisticas = () => {
-    if (!frequencias || frequencias.length === 0) {
-      return {
-        totalAulas: 0,
-        totalPresentes: 0,
-        totalAusentes: 0,
-        totalJustificados: 0,
-        percentualPresenca: 0,
-        percentualFaltas: 0,
-        percentualJustificados: 0,
-      };
-    }
-
-    const statusCount = frequencias.reduce(
-      (acc, freq) => {
-        acc[freq.status] = (acc[freq.status] || 0) + 1;
-        return acc;
-      },
-      {} as Record<string, number>,
-    );
-
-    const total = frequencias.length;
-
-    return {
-      totalAulas: new Set(frequencias.map((f) => f.encontroId)).size,
-      totalPresentes: statusCount.PRESENTE || 0,
-      totalAusentes: statusCount.AUSENTE || 0,
-      totalJustificados: statusCount.JUSTIFICADO || 0,
-      percentualPresenca: total > 0 ? ((statusCount.PRESENTE || 0) / total) * 100 : 0,
-      percentualFaltas: total > 0 ? ((statusCount.AUSENTE || 0) / total) * 100 : 0,
-      percentualJustificados: total > 0 ? ((statusCount.JUSTIFICADO || 0) / total) * 100 : 0,
-    };
-  };
+  // Estatísticas vêm do servidor (toda a turma), e não da página de registros exibida na tabela.
+  const calcularEstatisticas = () => ({
+    totalAulas: estatisticas?.totalEncontros ?? 0,
+    totalPresentes: estatisticas?.presentes ?? 0,
+    totalAusentes: estatisticas?.ausentes ?? 0,
+    totalJustificados: estatisticas?.justificados ?? 0,
+    percentualPresenca: estatisticas?.percentualPresenca ?? 0,
+    percentualFaltas: estatisticas?.percentualFaltas ?? 0,
+    percentualJustificados: estatisticas?.percentualJustificados ?? 0,
+  });
 
   const stats = calcularEstatisticas();
 
@@ -158,8 +133,21 @@ export function AnalisarFrequenciaPage() {
 
           <FrequenciaStats stats={stats} titulo="Estatísticas da Turma" showChart={true} />
 
+          {estatisticas && (
+            <Card>
+              <CardContent className="pt-6 text-sm text-gray-700 flex flex-wrap gap-x-6 gap-y-1">
+                <span>Chamadas concluídas: {estatisticas.chamadas.concluidas}</span>
+                <span>Parciais: {estatisticas.chamadas.parciais}</span>
+                <span>Pendentes: {estatisticas.chamadas.pendentes}</span>
+                {estatisticas.encontrosCancelados > 0 && <span>Encontros cancelados: {estatisticas.encontrosCancelados}</span>}
+              </CardContent>
+            </Card>
+          )}
+
           <FrequenciaTable
-            frequencias={frequencias as any}
+            frequencias={
+              frequencias.map((f) => ({ ...f, dataRegistro: f.dataRegistro ?? f.encontroData ?? '' })) as any
+            }
             loading={loading}
             filterStatus={filterStatus}
             sortBy="catequizando"

@@ -8,5 +8,6 @@ import { S3StorageService } from '../../common/storage/s3-storage.service';
   imports: [PrismaModule],
   controllers: [DocumentoController],
   providers: [DocumentoService, S3StorageService],
+  exports: [DocumentoService],
 })
 export class DocumentoModule {}

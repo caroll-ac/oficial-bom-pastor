@@ -15,9 +15,17 @@ export class ResponsaveisController {
   constructor(private readonly responsaveisService: ResponsaveisService) {}
 
   @Get('filhos/meus-filhos')
+  @Roles(USER_ROLES.RESPONSAVEL)
   @ApiOperation({ summary: 'Listar meus filhos em catequese' })
   async getFilhos(@GetUser('id') userId: string) {
     return this.responsaveisService.getFilhos(userId);
+  }
+
+  @Get('filhos/:filhoId/turma')
+  @Roles(USER_ROLES.RESPONSAVEL)
+  @ApiOperation({ summary: 'Turma, catequistas e próximos encontros de um dos meus filhos' })
+  getTurmaDoFilho(@Param('filhoId') filhoId: string, @GetUser('id') userId: string) {
+    return this.responsaveisService.getTurmaDoFilho(userId, filhoId);
   }
 
   @Get()
@@ -26,10 +34,11 @@ export class ResponsaveisController {
   @ApiQuery({ name: 'limit', required: false, type: Number })
   @ApiQuery({ name: 'offset', required: false, type: Number })
   findAll(@Query('limit') limit?: string, @Query('offset') offset?: string) {
-    return this.responsaveisService.findAll(limit ? parseInt(limit) : 20, offset ? parseInt(offset) : 0);
+    return this.responsaveisService.findAll(limit, offset);
   }
 
   @Get(':id')
+  @Roles(USER_ROLES.ADMINISTRADOR, USER_ROLES.COORDENADOR, USER_ROLES.SECRETARIA, USER_ROLES.RESPONSAVEL)
   @ApiOperation({ summary: 'Buscar responsável por ID' })
   findOne(@Param('id') id: string, @GetUser('id') userId: string, @GetUser('role') role: UserRole) {
     return this.responsaveisService.findOne(id, userId, role);

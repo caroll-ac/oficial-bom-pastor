@@ -27,6 +27,9 @@ import SecretariaMatriculasPage from "@/pages/secretaria/SecretariaMatriculasPag
 import CoordenadorMatriculasPage from "@/pages/coordenador/CoordenadorMatriculasPage";
 import { AtribuirTurmaPage } from "@/pages/coordenador/AtribuirTurmaPage";
 import { AnalisarFrequenciaPage } from "@/pages/coordenador/frequencia/AnalisarFrequencia";
+import { CoordenadorEncontrosPage } from "@/pages/coordenador/encontros/ListarEncontros";
+import { DetalhesEncontroPage } from "@/pages/catequista/encontros/DetalhesEncontro";
+import { ResponsavelEncontrosPage } from "@/pages/responsavel/encontros/MeusEncontros";
 
 const AppRoutes = () => (
             <Routes>
@@ -56,12 +59,16 @@ const AppRoutes = () => (
                 <Route path="/coordenador/renovacoes" element={<RenovacaoAdmin />} />
                 <Route path="/coordenador/atribuir-turma" element={<AtribuirTurmaPage />} />
                 <Route path="/coordenador/analisar-frequencia" element={<AnalisarFrequenciaPage />} />
+                <Route path="/coordenador/encontros" element={<CoordenadorEncontrosPage />} />
+                <Route path="/coordenador/encontros/:id" element={<DetalhesEncontroPage />} />
                 </Route>
 
                 <Route element={<ProtectedRoute roles={["responsavel"]} />}>
                 <Route path="/pais" element={<ParentDashboard />} />
                 <Route path="/pais/filhos" element={<MeusCatequizandos />} />
                 <Route path="/pais/meus-filhos" element={<MeusFilhosPage />} />
+                <Route path="/pais/encontros" element={<ResponsavelEncontrosPage />} />
+                <Route path="/pais/encontros/:id" element={<DetalhesEncontroPage />} />
                 <Route path="/pais/frequencia/:filhoId" element={<FrequenciaFilhoPage />} />
                 <Route path="/pais/comunicacao" element={<ParentComunicacao />} />
                 <Route path="/pais/renovacao" element={<RenovacaoResponsavel />} />
@@ -93,6 +100,8 @@ const AppRoutes = () => (
                 <Route path="/catequista" element={<AreaCatequista section="dashboard" />} />
                 <Route path="/catequista/chamada" element={<AreaCatequista section="frequencia" />} />
                 <Route path="/catequista/registrar-frequencia" element={<RegistrarFrequenciaPage />} />
+                <Route path="/catequista/encontros" element={<CoordenadorEncontrosPage />} />
+                <Route path="/catequista/encontros/:id" element={<DetalhesEncontroPage />} />
                 <Route path="/catequista/minhas-turmas" element={<AreaCatequista section="turmas" />} />
                 <Route path="/catequista/cronograma" element={<AreaCatequista section="eventos" />} />
                 <Route path="/catequista/material" element={<AreaCatequista section="materiais" />} />

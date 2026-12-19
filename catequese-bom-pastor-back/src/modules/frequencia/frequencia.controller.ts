@@ -31,6 +31,23 @@ export class FrequenciaController {
     return this.service.registrarFrequencia(usuarioId, dto);
   }
 
+  @Get('turma/:turmaId/registros')
+  @Roles('COORDENADOR', 'ADMINISTRADOR')
+  listarRegistrosTurma(
+    @Param('turmaId') turmaId: string,
+    @GetUser('role') role: UserRole,
+    @Query('limit') limit: number = 50,
+    @Query('offset') offset: number = 0,
+  ) {
+    return this.service.listarRegistrosTurma(turmaId, role, limit, offset);
+  }
+
+  @Get('turma/:turmaId/estatisticas')
+  @Roles('COORDENADOR', 'ADMINISTRADOR')
+  estatisticasTurma(@Param('turmaId') turmaId: string, @GetUser('role') role: UserRole) {
+    return this.service.estatisticasTurma(turmaId, role);
+  }
+
   @Get('turma/:turmaId')
   @Roles('COORDENADOR', 'ADMINISTRADOR')
   @ApiOperation({ summary: 'Listar frequência por turma' })

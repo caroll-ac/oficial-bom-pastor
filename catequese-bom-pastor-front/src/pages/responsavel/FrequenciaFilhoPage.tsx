@@ -13,12 +13,10 @@ import { api } from '@/lib/api';
 interface FrequenciaRecord {
   id: string;
   status: 'PRESENTE' | 'AUSENTE' | 'JUSTIFICADO';
-  encontro: {
-    id: string;
-    data: string;
-    turma: { id: string; nome: string };
-  };
-  justificativa?: { motivo: string } | null;
+  data: string;
+  tema?: string | null;
+  turma?: { id: string; nome: string } | null;
+  justificativa?: { motivo: string; status?: string | null } | null;
 }
 
 interface FrequenciaStats {
@@ -59,7 +57,13 @@ export function FrequenciaFilhoPage() {
       setError(null);
 
       // Carregar frequência do filho
-      const freqRes = await api.get(`/frequencia/catequizando/${filhoId}?limit=100`);
+      const freqRes = await api.get(`/api/frequencia/catequizando/${filhoId}?limit=100`);
+      if (!freqRes.ok) {
+        const corpo = await freqRes.json().catch(() => null);
+        throw new Error(
+          freqRes.status === 403 ? 'Você não tem acesso à frequência deste catequizando' : corpo?.message || 'Falha ao carregar frequência',
+        );
+      }
       const freqData = await freqRes.json();
       const data = freqData.data?.frequencias || freqData.frequencias || [];
       setFrequencias(data);
@@ -80,14 +84,8 @@ export function FrequenciaFilhoPage() {
 
       setStats(stats);
 
-      // Carregar nome do catequizando
-      try {
-        const catRes = await api.get(`/catequizandos/${filhoId}`);
-        const catData = await catRes.json();
-        setNome(catData.data?.nome || catData.nome || 'Filho');
-      } catch {
-        setNome('Filho');
-      }
+      // O nome do filho vem junto com a frequência (a rota já confere que o filho é do responsável)
+      setNome(freqData.catequizando?.nome || 'Filho');
     } catch (error: any) {
       console.error('Erro ao carregar frequência:', error);
       setError(error.message || 'Falha ao carregar frequência');
@@ -244,9 +242,9 @@ export function FrequenciaFilhoPage() {
                       {frequencias.map((freq) => (
                         <TableRow key={freq.id}>
                           <TableCell className="font-medium">
-                            {formatarData(freq.encontro.data)}
+                            {formatarData(freq.data)}
                           </TableCell>
-                          <TableCell>{freq.encontro.turma.nome}</TableCell>
+                          <TableCell>{freq.turma?.nome ?? '—'}</TableCell>
                           <TableCell>
                             <Badge className={getStatusColor(freq.status)}>
                               {getStatusLabel(freq.status)}

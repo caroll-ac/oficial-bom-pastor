@@ -1,8 +1,19 @@
-import { BadRequestException, ConflictException, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  ForbiddenException,
+  Injectable,
+  Logger,
+  NotFoundException,
+} from '@nestjs/common';
 import { Prisma } from '@prisma/client';
+import { USER_ROLES } from '../../common/constants/user-roles';
 import { PrismaService } from '../../common/prisma/prisma.service';
 import { DocumentUpload, validateDocumentUpload } from '../../common/storage/document-upload';
 import { S3StorageService } from '../../common/storage/s3-storage.service';
+import { ERRO_CONTEUDO_NAO_LIBERADO, EncontrosService } from '../encontros/encontros.service';
+import { StatusFrequencia } from '../frequencia/dto/frequencia.dto';
+import { FrequenciaService } from '../frequencia/frequencia.service';
 
 type EventoInput = {
   turmaId: string;
@@ -21,6 +32,8 @@ export class AreaCatequistaService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly storage: S3StorageService,
+    private readonly encontrosService: EncontrosService,
+    private readonly frequenciaService: FrequenciaService,
   ) {}
 
   private id(value: string): bigint {
@@ -415,63 +428,38 @@ export class AreaCatequistaService {
     }));
   }
 
+  // As regras de criação de encontro e de registro de chamada vivem nos serviços centrais.
+  // Aqui só se preserva o contrato desta rota: corpo, resposta e 404 para recursos sem vínculo.
   async criarEncontro(usuario: string, dto: EncontroInput) {
-    const usuarioId = this.id(usuario);
-    const turmaId = this.id(dto.turmaId);
-    const conteudoId = this.id(dto.conteudoId);
-    return this.prisma.$transaction(
-      async (tx) => {
-        const turma = await tx.turma.findFirst({
-          where: { id: turmaId, ...this.turmaVinculada(usuarioId) },
-          select: { id: true },
-        });
-        if (!turma) throw new NotFoundException('Turma não encontrada.');
-        const conteudo = await tx.disponibilizacaoConteudo.findFirst({
-          where: { conteudoId, ativo: true, catequista: { usuarioId } },
-          select: { id: true },
-        });
-        if (!conteudo) throw new NotFoundException('Conteúdo não liberado.');
-        const encontro = await tx.encontroCatequetico.create({
-          data: {
-            turmaId,
-            conteudoId,
-            data: this.data(dto.data),
-            tema: dto.tema?.trim() || null,
-            observacoes: dto.observacoes?.trim() || null,
-          },
-          select: { id: true },
-        });
-        return { id: encontro.id.toString() };
-      },
-      { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
-    );
+    try {
+      const encontro = await this.encontrosService.criarEncontro(usuario, USER_ROLES.CATEQUISTA, {
+        turmaId: dto.turmaId,
+        conteudoId: dto.conteudoId,
+        data: dto.data,
+        tema: dto.tema?.trim() ?? '',
+        observacoes: dto.observacoes,
+      });
+      return { id: encontro.id };
+    } catch (error) {
+      if (error instanceof ForbiddenException) {
+        throw new NotFoundException(
+          error.message === ERRO_CONTEUDO_NAO_LIBERADO ? 'Conteúdo não liberado.' : 'Turma não encontrada.',
+        );
+      }
+      throw error;
+    }
   }
 
   async salvarFrequencia(usuario: string, encontro: string, presencas: Presenca[]) {
-    const usuarioId = this.id(usuario);
-    const encontroId = this.id(encontro);
-    const ids = presencas.map((item) => this.id(item.catequizandoId));
-    if (!ids.length || new Set(ids.map(String)).size !== ids.length)
-      throw new BadRequestException('Lista de presenças inválida.');
-    return this.prisma.$transaction(
-      async (tx) => {
-        const registro = await tx.encontroCatequetico.findFirst({
-          where: { id: encontroId, turma: this.turmaVinculada(usuarioId) },
-          select: { turmaId: true },
-        });
-        if (!registro) throw new NotFoundException('Encontro não encontrado.');
-        const count = await tx.catequizando.count({ where: { id: { in: ids }, turmaId: registro.turmaId } });
-        if (count !== ids.length) throw new BadRequestException('Há catequizandos fora da turma.');
-        for (const [index, item] of presencas.entries()) {
-          await tx.frequencia.upsert({
-            where: { catequizandoId_encontroId: { catequizandoId: ids[index], encontroId } },
-            create: { catequizandoId: ids[index], encontroId, status: item.status },
-            update: { status: item.status, dataRegistro: new Date() },
-          });
-        }
-        return { salvas: presencas.length };
-      },
-      { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
-    );
+    try {
+      const resultado = await this.frequenciaService.registrarFrequencia(usuario, {
+        encontroId: encontro,
+        presencas: presencas.map((p) => ({ catequizandoId: p.catequizandoId, status: p.status as StatusFrequencia })),
+      });
+      return { salvas: resultado.registradas };
+    } catch (error) {
+      if (error instanceof ForbiddenException) throw new NotFoundException('Encontro não encontrado.');
+      throw error;
+    }
   }
 }

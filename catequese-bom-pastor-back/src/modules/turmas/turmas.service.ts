@@ -19,7 +19,7 @@ export class TurmasService {
     if (userRole === USER_ROLES.CATEQUISTA) {
       where.catequistas = {
         some: {
-          catequistaId: BigInt(userId),
+          catequista: { usuarioId: BigInt(userId) },
         },
       };
     }
@@ -36,7 +36,14 @@ export class TurmasService {
           },
           catequizandos: {
             include: {
-              responsavel: true,
+              // sem CPF: catequista e coordenação não precisam do documento do responsável para trabalhar com a turma
+              responsavel: {
+                select: {
+                  id: true,
+                  parentesco: true,
+                  usuario: { select: { nome: true, email: true, telefone: true } },
+                },
+              },
             },
           },
           etapa: true,
@@ -74,7 +81,10 @@ export class TurmasService {
         },
         catequizandos: {
           include: {
-            responsavel: true,
+            // sem CPF: catequista e coordenação não precisam do documento do responsável para trabalhar com a turma
+            responsavel: {
+              select: { id: true, parentesco: true, usuario: { select: { nome: true, email: true, telefone: true } } },
+            },
           },
         },
         etapa: true,
@@ -100,7 +110,7 @@ export class TurmasService {
 
     // Se Catequista, valida se é dele
     if (userRole === USER_ROLES.CATEQUISTA) {
-      const esCatequistaDaTurma = turma.catequistas.some((c) => c.catequistaId === BigInt(userId));
+      const esCatequistaDaTurma = turma.catequistas.some((c) => c.catequista.usuarioId === BigInt(userId));
       if (!esCatequistaDaTurma) {
         throw new ForbiddenException('Você não é catequista desta turma');
       }
@@ -202,12 +212,15 @@ export class TurmasService {
       include: {
         catequizandos: {
           include: {
-            responsavel: true,
+            // sem CPF: catequista e coordenação não precisam do documento do responsável para trabalhar com a turma
+            responsavel: {
+              select: { id: true, parentesco: true, usuario: { select: { nome: true, email: true, telefone: true } } },
+            },
           },
         },
         catequistas: {
           select: {
-            catequistaId: true,
+            catequista: { select: { usuarioId: true } },
           },
         },
       },
@@ -219,7 +232,7 @@ export class TurmasService {
 
     // Se Catequista, valida se é dele
     if (userRole === USER_ROLES.CATEQUISTA) {
-      const esCatequistaDaTurma = turma.catequistas.some((c) => c.catequistaId === BigInt(userId));
+      const esCatequistaDaTurma = turma.catequistas.some((c) => c.catequista.usuarioId === BigInt(userId));
       if (!esCatequistaDaTurma) {
         throw new ForbiddenException('Você não é catequista desta turma');
       }

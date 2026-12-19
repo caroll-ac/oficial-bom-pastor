@@ -38,10 +38,11 @@ export class EncontrosController {
     @GetUser('id') usuarioId: string,
     @GetUser('role') role: UserRole,
     @Query('turmaId') turmaId?: string,
-    @Query('limit') limit: number = 20,
-    @Query('offset') offset: number = 0,
+    @Query('limit') limit?: string,
+    @Query('offset') offset?: string,
+    @Query('page') page?: string,
   ) {
-    return this.encontrosService.listarEncontros(usuarioId, role, turmaId, limit, offset);
+    return this.encontrosService.listarEncontros(usuarioId, role, turmaId, limit, offset, page);
   }
 
   @Get('estatisticas')
@@ -60,6 +61,13 @@ export class EncontrosController {
     return this.encontrosService.obterEstatisticas(role, usuarioId);
   }
 
+  @Get('conteudos')
+  @Roles('CATEQUISTA', 'COORDENADOR', 'ADMINISTRADOR')
+  @ApiOperation({ summary: 'Listar conteúdos disponíveis para criar encontros' })
+  async listarConteudos(@GetUser('id') usuarioId: string, @GetUser('role') role: UserRole) {
+    return this.encontrosService.listarConteudos(usuarioId, role);
+  }
+
   @Get(':id')
   @Roles('CATEQUISTA', 'COORDENADOR', 'ADMINISTRADOR', 'RESPONSAVEL')
   @ApiOperation({ summary: 'Obter detalhes de um encontro' })
@@ -73,7 +81,7 @@ export class EncontrosController {
   }
 
   @Post()
-  @Roles('COORDENADOR', 'ADMINISTRADOR')
+  @Roles('CATEQUISTA', 'COORDENADOR', 'ADMINISTRADOR')
   @ApiOperation({ summary: 'Criar novo encontro' })
   @ApiResponse({
     status: 201,

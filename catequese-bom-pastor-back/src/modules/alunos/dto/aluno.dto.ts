@@ -1,9 +1,13 @@
-import { IsString, IsDateString, IsOptional } from 'class-validator';
+import { IsString, IsDateString, IsOptional, IsIn, MaxLength, IsNotEmpty, Matches } from 'class-validator';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+
+const SITUACOES = ['ATIVO', 'INATIVO'];
 
 export class CreateCatequizandoDto {
   @ApiProperty()
   @IsString()
+  @IsNotEmpty()
+  @MaxLength(255)
   nome: string;
 
   @ApiProperty()
@@ -12,48 +16,49 @@ export class CreateCatequizandoDto {
 
   @ApiPropertyOptional()
   @IsOptional()
-  @IsDateString()
-  dataBatismo?: string;
+  @IsString()
+  @MaxLength(20)
+  sexo?: string;
 
   @ApiPropertyOptional()
   @IsOptional()
   @IsString()
-  cpf?: string;
-
-  @ApiPropertyOptional()
-  @IsOptional()
-  @IsString()
-  email?: string;
-
-  @ApiPropertyOptional()
-  @IsOptional()
-  @IsString()
-  telefone?: string;
-
-  @ApiPropertyOptional()
-  @IsOptional()
-  @IsString()
+  @MaxLength(255)
   endereco?: string;
 
   @ApiPropertyOptional()
   @IsOptional()
   @IsString()
-  turmaId?: string;
+  @MaxLength(30)
+  telefoneEmergencia?: string;
 
-  @ApiProperty()
-  @IsString()
-  responsavelId: string;
+  @ApiPropertyOptional({ enum: SITUACOES })
+  @IsOptional()
+  @IsIn(SITUACOES)
+  situacao?: string;
 
   @ApiPropertyOptional()
   @IsOptional()
-  @IsString()
-  observacoes?: string;
+  @IsDateString()
+  dataIngresso?: string;
+
+  @ApiPropertyOptional({ description: 'Somente coordenação/administração/secretaria; responsável não define turma.' })
+  @IsOptional()
+  @Matches(/^\d+$/)
+  turmaId?: string;
+
+  @ApiPropertyOptional({ description: 'Obrigatório para a equipe; ignorado/derivado da sessão para o responsável.' })
+  @IsOptional()
+  @Matches(/^\d+$/)
+  responsavelId?: string;
 }
 
 export class UpdateCatequizandoDto {
   @ApiPropertyOptional()
   @IsOptional()
   @IsString()
+  @IsNotEmpty()
+  @MaxLength(255)
   nome?: string;
 
   @ApiPropertyOptional()
@@ -63,36 +68,29 @@ export class UpdateCatequizandoDto {
 
   @ApiPropertyOptional()
   @IsOptional()
-  @IsDateString()
-  dataBatismo?: string;
+  @IsString()
+  @MaxLength(20)
+  sexo?: string;
 
   @ApiPropertyOptional()
   @IsOptional()
   @IsString()
-  cpf?: string;
-
-  @ApiPropertyOptional()
-  @IsOptional()
-  @IsString()
-  email?: string;
-
-  @ApiPropertyOptional()
-  @IsOptional()
-  @IsString()
-  telefone?: string;
-
-  @ApiPropertyOptional()
-  @IsOptional()
-  @IsString()
+  @MaxLength(255)
   endereco?: string;
 
   @ApiPropertyOptional()
   @IsOptional()
   @IsString()
-  turmaId?: string;
+  @MaxLength(30)
+  telefoneEmergencia?: string;
+
+  @ApiPropertyOptional({ enum: SITUACOES })
+  @IsOptional()
+  @IsIn(SITUACOES)
+  situacao?: string;
 
   @ApiPropertyOptional()
   @IsOptional()
-  @IsString()
-  observacoes?: string;
+  @IsDateString()
+  dataIngresso?: string;
 }

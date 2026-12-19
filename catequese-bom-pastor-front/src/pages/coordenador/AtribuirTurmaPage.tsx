@@ -17,7 +17,7 @@ interface Catequizando {
   dataNascimento: string;
   turmaId: string | null;
   situacao: string;
-  etapa: { id: string; nome: string };
+  etapa: { id: string; nome: string } | null;
   turma: { id: string; nome: string } | null;
 }
 
@@ -43,17 +43,32 @@ export function AtribuirTurmaPage() {
   // Filtro: apenas catequizandos sem turma
   const [apenassSemTurma, setApenassSemTurma] = useState(true);
 
+  // Sem o filtro "apenas sem turma" a lista inclui quem já tem turma, o que permite transferir entre turmas.
   useEffect(() => {
     carregarDados();
-  }, []);
+  }, [apenassSemTurma]);
+
+  const lerErro = async (response: Response, padrao: string) => {
+    try {
+      const corpo = await response.json();
+      const mensagem = Array.isArray(corpo?.message) ? corpo.message.join(' ') : corpo?.message;
+      return typeof mensagem === 'string' && mensagem ? mensagem : padrao;
+    } catch {
+      return padrao;
+    }
+  };
 
   const carregarDados = async () => {
     try {
       setLoading(true);
       const [catsRes, turmasRes] = await Promise.all([
-        api.get('/catequizandos?semTurma=true&limit=100'),
-        api.get('/turmas?limit=100'),
+        api.get(`/api/catequizandos?${apenassSemTurma ? 'semTurma=true&' : ''}limit=100`),
+        api.get('/api/turmas?limit=100'),
       ]);
+
+      if (!catsRes.ok || !turmasRes.ok) {
+        throw new Error(await lerErro(!catsRes.ok ? catsRes : turmasRes, 'Falha ao carregar catequizandos e turmas'));
+      }
 
       const catsData = await catsRes.json();
       const turmasData = await turmasRes.json();
@@ -64,7 +79,7 @@ export function AtribuirTurmaPage() {
       console.error('Erro ao carregar dados:', error);
       toast({
         title: 'Erro',
-        description: 'Falha ao carregar catequizandos e turmas',
+        description: error instanceof Error ? error.message : 'Falha ao carregar catequizandos e turmas',
         variant: 'destructive',
       });
     } finally {
@@ -75,13 +90,18 @@ export function AtribuirTurmaPage() {
   const handleAssignTurma = async (catequizandoId: string, turmaId: string | null) => {
     try {
       setUpdating(catequizandoId);
-      await api.put(`/catequizandos/${catequizandoId}/turma`, {
+      const response = await api.put(`/api/catequizandos/${catequizandoId}/turma`, {
         turmaId,
       });
 
+      // fetchWithAuth não lança em 4xx/5xx: sem esta checagem uma recusa do servidor aparecia como sucesso.
+      if (!response.ok) {
+        throw new Error(await lerErro(response, 'Falha ao atribuir turma'));
+      }
+
       toast({
         title: 'Sucesso',
-        description: 'Turma atribuída com sucesso',
+        description: turmaId ? 'Turma atribuída com sucesso' : 'Catequizando removido da turma',
       });
 
       // Atualizar lista
@@ -100,7 +120,7 @@ export function AtribuirTurmaPage() {
       console.error('Erro ao atribuir turma:', error);
       toast({
         title: 'Erro',
-        description: 'Falha ao atribuir turma',
+        description: error instanceof Error ? error.message : 'Falha ao atribuir turma',
         variant: 'destructive',
       });
     } finally {
@@ -240,7 +260,10 @@ export function AtribuirTurmaPage() {
                             </SelectTrigger>
                             <SelectContent>
                               <SelectItem value="none">Sem turma</SelectItem>
-                              {turmas.map((turma) => (
+                              {turmas
+                                // só turmas da mesma etapa do catequizando (o servidor valida a compatibilidade)
+                                .filter((turma) => !cat.etapa || turma.etapa?.id === cat.etapa.id)
+                                .map((turma) => (
                                 <SelectItem key={turma.id} value={turma.id}>
                                   {turma.nome}
                                 </SelectItem>

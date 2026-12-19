@@ -67,6 +67,7 @@ export class CatequizandosController {
   }
 
   @Put(':id/turma')
+  @Roles(USER_ROLES.ADMINISTRADOR, USER_ROLES.COORDENADOR)
   @ApiOperation({ summary: 'Atualizar turma do catequizando' })
   updateTurma(
     @Param('id') id: string,

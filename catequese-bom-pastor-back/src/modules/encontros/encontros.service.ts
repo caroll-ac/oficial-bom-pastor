@@ -2,17 +2,42 @@ import { Injectable, BadRequestException, ForbiddenException, NotFoundException 
 import { PrismaService } from '../../common/prisma/prisma.service';
 import { CriarEncontroDto, AtualizarEncontroDto, CancelarEncontroDto } from './dto/encontro.dto';
 import { USER_ROLES, UserRole } from '../../common/constants/user-roles';
+import { normalizarPaginacao } from '../../common/utils/paginacao';
+import { parseId } from '../../common/utils/parse-id';
+import { PREFIXO_CANCELADO, estaCancelado, resumoChamada } from '../frequencia/chamada';
+
+export const ERRO_TURMA_SEM_ACESSO = 'Sem acesso a esta turma';
+export const ERRO_CONTEUDO_NAO_LIBERADO = 'Conteúdo não liberado para este catequista';
+
+const TURMA_COM_TOTAL = {
+  select: { id: true, nome: true, _count: { select: { catequizandos: true } } },
+} as const;
+
+/** Separa a contagem de catequizandos (usada só para a situação da chamada) do objeto turma devolvido à API. */
+function separarTurma(turma: any) {
+  if (!turma) return { turma, esperados: 0 };
+  const { _count: contagem, ...dados } = turma;
+  return { turma: dados, esperados: Number(contagem?.catequizandos ?? 0) };
+}
 
 @Injectable()
 export class EncontrosService {
   constructor(private prisma: PrismaService) {}
 
-  async listarEncontros(usuarioId: string, role: UserRole, turmaId?: string, limit: number = 20, offset: number = 0) {
+  async listarEncontros(
+    usuarioId: string,
+    role: UserRole,
+    turmaId?: string,
+    limit?: unknown,
+    offset?: unknown,
+    page?: unknown,
+  ) {
+    const { take, skip } = normalizarPaginacao(limit, offset, page);
     const where: any = {};
 
     if (role === USER_ROLES.CATEQUISTA) {
       const turmaCatequista = await this.prisma.turmaCatequista.findMany({
-        where: { catequistaId: BigInt(usuarioId) },
+        where: { catequista: { usuarioId: BigInt(usuarioId) } },
         select: { turmaId: true },
       });
 
@@ -24,7 +49,7 @@ export class EncontrosService {
       where.turmaId = { in: turmaIds };
 
       if (turmaId) {
-        const filtroTurma = BigInt(turmaId);
+        const filtroTurma = parseId(turmaId);
         if (!turmaIds.includes(filtroTurma)) {
           throw new ForbiddenException('Sem acesso a esta turma');
         }
@@ -32,11 +57,11 @@ export class EncontrosService {
       }
     } else if (role === USER_ROLES.COORDENADOR || role === USER_ROLES.ADMINISTRADOR) {
       if (turmaId) {
-        where.turmaId = BigInt(turmaId);
+        where.turmaId = parseId(turmaId);
       }
     } else if (role === USER_ROLES.RESPONSAVEL) {
       const catequizandos = await this.prisma.catequizando.findMany({
-        where: { responsavelId: BigInt(usuarioId) },
+        where: { responsavel: { usuarioId: BigInt(usuarioId) } },
         select: { turmaId: true },
       });
 
@@ -49,7 +74,7 @@ export class EncontrosService {
       where.turmaId = { in: turmaIds };
 
       if (turmaId) {
-        const filtroTurma = BigInt(turmaId);
+        const filtroTurma = parseId(turmaId);
         if (!turmaIds.includes(filtroTurma)) {
           throw new ForbiddenException('Sem acesso a esta turma');
         }
@@ -68,6 +93,7 @@ export class EncontrosService {
               id: true,
               nome: true,
               etapa: { select: { id: true, nome: true } },
+              _count: { select: { catequizandos: true } },
             },
           },
           conteudo: { select: { id: true, titulo: true } },
@@ -82,35 +108,60 @@ export class EncontrosService {
           _count: { select: { frequencias: true } },
         },
         orderBy: { data: 'desc' },
-        take: limit,
-        skip: offset,
+        take,
+        skip,
       }),
       this.prisma.encontroCatequetico.count({ where }),
     ]);
 
     return {
       total,
-      encontros: encontros.map((enc) => ({
-        id: enc.id.toString(),
-        turmaId: enc.turmaId.toString(),
-        conteudoId: enc.conteudoId.toString(),
-        data: enc.data,
-        tema: enc.tema,
-        observacoes: enc.observacoes || null,
-        turma: enc.turma,
-        conteudo: enc.conteudo,
-        frequencias: enc.frequencias.map((f) => ({
-          id: f.id.toString(),
-          catequizandoId: f.catequizandoId.toString(),
-          status: f.status,
-        })),
-        totalParticipantes: enc._count.frequencias,
-      })),
+      encontros: encontros.map((enc) => {
+        const { turma, esperados } = separarTurma(enc.turma);
+        return {
+          id: enc.id.toString(),
+          turmaId: enc.turmaId.toString(),
+          conteudoId: enc.conteudoId.toString(),
+          data: enc.data,
+          tema: enc.tema,
+          observacoes: enc.observacoes || null,
+          turma,
+          conteudo: enc.conteudo,
+          frequencias: enc.frequencias.map((f) => ({
+            id: f.id.toString(),
+            catequizandoId: f.catequizandoId.toString(),
+            status: f.status,
+          })),
+          totalParticipantes: esperados || enc._count.frequencias,
+          chamada: resumoChamada(enc._count.frequencias, esperados),
+          cancelado: estaCancelado(enc.observacoes),
+        };
+      }),
     };
   }
 
+  /** Conteúdos que o perfil pode usar ao criar encontro: catequista só os liberados a ele; gestão, todos. */
+  async listarConteudos(usuarioId: string, role: UserRole) {
+    if (role === USER_ROLES.CATEQUISTA) {
+      const liberacoes = await this.prisma.disponibilizacaoConteudo.findMany({
+        where: { ativo: true, catequista: { usuarioId: parseId(usuarioId) } },
+        select: { conteudo: { select: { id: true, titulo: true } } },
+        orderBy: { conteudo: { titulo: 'asc' } },
+      });
+      return liberacoes.map(({ conteudo }) => ({ id: conteudo.id.toString(), titulo: conteudo.titulo }));
+    }
+    if (role === USER_ROLES.COORDENADOR || role === USER_ROLES.ADMINISTRADOR) {
+      const conteudos = await this.prisma.conteudoCatequetico.findMany({
+        select: { id: true, titulo: true },
+        orderBy: { titulo: 'asc' },
+      });
+      return conteudos.map((c) => ({ id: c.id.toString(), titulo: c.titulo }));
+    }
+    throw new ForbiddenException('Sem permissão para listar conteúdos');
+  }
+
   async obterEncontro(id: string, usuarioId: string, role: UserRole) {
-    const encontroId = BigInt(id);
+    const encontroId = parseId(id);
 
     const encontro = await this.prisma.encontroCatequetico.findUnique({
       where: { id: encontroId },
@@ -121,10 +172,15 @@ export class EncontrosService {
             nome: true,
             etapa: { select: { id: true, nome: true } },
             catequistas: { select: { catequista: { select: { usuarioId: true } } } },
+            _count: { select: { catequizandos: true } },
           },
         },
         conteudo: { select: { id: true, titulo: true } },
         frequencias: {
+          // O responsável só enxerga a frequência dos próprios filhos, nunca a de outras famílias.
+          ...(role === USER_ROLES.RESPONSAVEL && {
+            where: { catequizando: { responsavel: { usuarioId: parseId(usuarioId) } } },
+          }),
           include: {
             catequizando: { select: { id: true, nome: true } },
           },
@@ -146,13 +202,21 @@ export class EncontrosService {
       const catequizandoFilho = await this.prisma.catequizando.findFirst({
         where: {
           turmaId: encontro.turmaId,
-          responsavelId: BigInt(usuarioId),
+          responsavel: { usuarioId: BigInt(usuarioId) },
         },
       });
       if (!catequizandoFilho) {
         throw new ForbiddenException('Sem acesso a este encontro');
       }
+    } else if (role !== USER_ROLES.COORDENADOR && role !== USER_ROLES.ADMINISTRADOR) {
+      // Perfil indefinido (por exemplo, usuário com vários perfis) não recebe acesso implícito.
+      throw new ForbiddenException('Sem acesso a este encontro');
     }
+
+    const { turma, esperados } = separarTurma({
+      ...encontro.turma,
+      catequistas: undefined,
+    });
 
     return {
       id: encontro.id.toString(),
@@ -161,7 +225,7 @@ export class EncontrosService {
       data: encontro.data,
       tema: encontro.tema,
       observacoes: encontro.observacoes,
-      turma: encontro.turma,
+      turma: { ...turma, catequistas: role === USER_ROLES.RESPONSAVEL ? [] : encontro.turma.catequistas },
       conteudo: encontro.conteudo,
       frequencias: encontro.frequencias.map((f) => ({
         id: f.id.toString(),
@@ -169,31 +233,50 @@ export class EncontrosService {
         nomeCatequizando: f.catequizando.nome,
         status: f.status,
       })),
-      totalParticipantes: encontro._count.frequencias,
+      totalParticipantes: esperados || encontro._count.frequencias,
+      chamada: resumoChamada(encontro._count.frequencias, esperados),
+      cancelado: estaCancelado(encontro.observacoes),
     };
   }
 
   async criarEncontro(usuarioId: string, role: UserRole, dto: CriarEncontroDto) {
-    if (role !== USER_ROLES.ADMINISTRADOR && role !== USER_ROLES.COORDENADOR) {
+    const gestor = role === USER_ROLES.ADMINISTRADOR || role === USER_ROLES.COORDENADOR;
+    if (!gestor && role !== USER_ROLES.CATEQUISTA) {
       throw new ForbiddenException('Sem permissão para criar encontros');
     }
 
-    const turmaId = BigInt(dto.turmaId);
-    const conteudoId = dto.conteudoId ? BigInt(dto.conteudoId) : null;
+    const turmaId = parseId(dto.turmaId, 'Turma inválida');
+    const exigirConteudo = () => {
+      if (!dto.conteudoId) throw new BadRequestException('Informe o conteúdo catequético');
+      return parseId(dto.conteudoId, 'Conteúdo inválido');
+    };
+    let conteudoId: bigint;
 
-    const turma = await this.prisma.turma.findUnique({
-      where: { id: turmaId },
-    });
-
-    if (!turma) {
-      throw new BadRequestException('Turma não encontrada');
-    }
-
-    if (conteudoId) {
-      const conteudo = await this.prisma.conteudoCatequetico.findUnique({
-        where: { id: conteudoId },
+    if (role === USER_ROLES.CATEQUISTA) {
+      // O Catequista só cria encontros em turma vinculada a ele e com conteúdo liberado a ele.
+      const usuario = parseId(usuarioId);
+      const turmaVinculada = await this.prisma.turma.findFirst({
+        where: { id: turmaId, catequistas: { some: { catequista: { usuarioId: usuario } } } },
+        select: { id: true },
       });
-
+      if (!turmaVinculada) {
+        throw new ForbiddenException(ERRO_TURMA_SEM_ACESSO);
+      }
+      conteudoId = exigirConteudo();
+      const liberado = await this.prisma.disponibilizacaoConteudo.findFirst({
+        where: { conteudoId, ativo: true, catequista: { usuarioId: usuario } },
+        select: { id: true },
+      });
+      if (!liberado) {
+        throw new ForbiddenException(ERRO_CONTEUDO_NAO_LIBERADO);
+      }
+    } else {
+      conteudoId = exigirConteudo();
+      const turma = await this.prisma.turma.findUnique({ where: { id: turmaId } });
+      if (!turma) {
+        throw new BadRequestException('Turma não encontrada');
+      }
+      const conteudo = await this.prisma.conteudoCatequetico.findUnique({ where: { id: conteudoId } });
       if (!conteudo) {
         throw new BadRequestException('Conteúdo não encontrado');
       }
@@ -204,46 +287,33 @@ export class EncontrosService {
       throw new BadRequestException('Data inválida');
     }
 
-    const catequizandosTurma = await this.prisma.catequizando.findMany({
-      where: { turmaId },
-      select: { id: true },
-    });
-
+    // Não pré-cria frequências: AUSENTE só existe quando uma falta é registrada, e a chamada nasce PENDENTE.
     const encontro = await this.prisma.encontroCatequetico.create({
       data: {
         turmaId,
-        conteudoId: conteudoId || undefined,
+        conteudoId,
         data,
-        tema: dto.tema,
-        observacoes: dto.observacoes || null,
-        frequencias: {
-          createMany: {
-            data: catequizandosTurma.map((c) => ({
-              catequizandoId: c.id,
-              status: 'AUSENTE',
-              dataRegistro: new Date(),
-            })),
-          },
-        },
+        tema: dto.tema?.trim() || null,
+        observacoes: dto.observacoes?.trim() || null,
       },
       include: {
-        turma: { select: { id: true, nome: true } },
+        turma: TURMA_COM_TOTAL,
         conteudo: { select: { id: true, titulo: true } },
-        frequencias: { select: { id: true, catequizandoId: true, status: true } },
-        _count: { select: { frequencias: true } },
       },
     });
 
+    const { turma, esperados } = separarTurma(encontro.turma);
     return {
       id: encontro.id.toString(),
       turmaId: encontro.turmaId.toString(),
-      conteudoId: encontro.conteudoId?.toString() || null,
+      conteudoId: encontro.conteudoId.toString(),
       data: encontro.data,
       tema: encontro.tema,
       observacoes: encontro.observacoes,
-      turma: encontro.turma,
+      turma,
       conteudo: encontro.conteudo,
-      totalParticipantes: encontro._count.frequencias,
+      totalParticipantes: esperados,
+      chamada: resumoChamada(0, esperados),
     };
   }
 
@@ -252,7 +322,7 @@ export class EncontrosService {
       throw new ForbiddenException('Sem permissão para editar encontros');
     }
 
-    const encontroId = BigInt(id);
+    const encontroId = parseId(id);
 
     const encontro = await this.prisma.encontroCatequetico.findUnique({
       where: { id: encontroId },
@@ -264,7 +334,7 @@ export class EncontrosService {
 
     if (dto.conteudoId) {
       const conteudo = await this.prisma.conteudoCatequetico.findUnique({
-        where: { id: BigInt(dto.conteudoId) },
+        where: { id: parseId(dto.conteudoId) },
       });
 
       if (!conteudo) {
@@ -284,17 +354,18 @@ export class EncontrosService {
       data: {
         data: dto.data ? new Date(dto.data) : undefined,
         tema: dto.tema || undefined,
-        conteudoId: dto.conteudoId ? BigInt(dto.conteudoId) : undefined,
+        conteudoId: dto.conteudoId ? parseId(dto.conteudoId) : undefined,
         observacoes: dto.observacoes || undefined,
       },
       include: {
-        turma: { select: { id: true, nome: true } },
+        turma: TURMA_COM_TOTAL,
         conteudo: { select: { id: true, titulo: true } },
         frequencias: { select: { id: true, catequizandoId: true, status: true } },
         _count: { select: { frequencias: true } },
       },
     });
 
+    const { turma, esperados } = separarTurma(encontroAtualizado.turma);
     return {
       id: encontroAtualizado.id.toString(),
       turmaId: encontroAtualizado.turmaId.toString(),
@@ -302,9 +373,11 @@ export class EncontrosService {
       data: encontroAtualizado.data,
       tema: encontroAtualizado.tema,
       observacoes: encontroAtualizado.observacoes,
-      turma: encontroAtualizado.turma,
+      turma,
       conteudo: encontroAtualizado.conteudo,
-      totalParticipantes: encontroAtualizado._count.frequencias,
+      totalParticipantes: esperados || encontroAtualizado._count.frequencias,
+      chamada: resumoChamada(encontroAtualizado._count.frequencias, esperados),
+      cancelado: estaCancelado(encontroAtualizado.observacoes),
     };
   }
 
@@ -313,7 +386,7 @@ export class EncontrosService {
       throw new ForbiddenException('Sem permissão para cancelar encontros');
     }
 
-    const encontroId = BigInt(id);
+    const encontroId = parseId(id);
 
     const encontro = await this.prisma.encontroCatequetico.findUnique({
       where: { id: encontroId },
@@ -323,14 +396,15 @@ export class EncontrosService {
       throw new NotFoundException('Encontro não encontrado');
     }
 
-    await this.prisma.frequencia.deleteMany({
-      where: { encontroId },
-    });
+    // Cancelar NÃO apaga a frequência já registrada: o histórico fica preservado e o encontro só é marcado como cancelado.
+    if (estaCancelado(encontro.observacoes)) {
+      return { id: encontro.id.toString(), status: 'CANCELADO', motivo: dto.motivo };
+    }
 
     const encontroCancelado = await this.prisma.encontroCatequetico.update({
       where: { id: encontroId },
       data: {
-        observacoes: `[CANCELADO] Motivo: ${dto.motivo}. Original: ${encontro.observacoes || ''}`,
+        observacoes: `${PREFIXO_CANCELADO} Motivo: ${dto.motivo}. Original: ${encontro.observacoes || ''}`,
       },
     });
 
@@ -346,7 +420,7 @@ export class EncontrosService {
 
     if (role === USER_ROLES.CATEQUISTA) {
       const turmaCatequista = await this.prisma.turmaCatequista.findMany({
-        where: { catequistaId: BigInt(usuarioId) },
+        where: { catequista: { usuarioId: BigInt(usuarioId) } },
         select: { turmaId: true },
       });
 
@@ -362,7 +436,7 @@ export class EncontrosService {
       where.turmaId = { in: turmaIds };
     } else if (role === USER_ROLES.RESPONSAVEL) {
       const catequizandos = await this.prisma.catequizando.findMany({
-        where: { responsavelId: BigInt(usuarioId) },
+        where: { responsavel: { usuarioId: BigInt(usuarioId) } },
         select: { turmaId: true },
       });
 

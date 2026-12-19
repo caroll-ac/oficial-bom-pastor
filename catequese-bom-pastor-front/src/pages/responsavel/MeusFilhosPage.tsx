@@ -36,7 +36,11 @@ export function MeusFilhosPage() {
     try {
       setLoading(true);
       setError(null);
-      const response = await api.get('/responsaveis/filhos/meus-filhos');
+      const response = await api.get('/api/responsaveis/filhos/meus-filhos');
+      if (!response.ok) {
+        const corpo = await response.json().catch(() => null);
+        throw new Error(corpo?.message || 'Falha ao carregar seus filhos');
+      }
       const data = await response.json();
       setFilhos(Array.isArray(data.data) ? data.data : Array.isArray(data) ? data : []);
     } catch (error: any) {

@@ -1,5 +1,6 @@
+import { fetchWithAuth } from '@/lib/api';
 import { useState, useEffect } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import {
@@ -20,7 +21,10 @@ import { AlertCircle, ArrowLeft, Plus } from 'lucide-react';
 
 export function CoordenadorEncontrosPage() {
   const navigate = useNavigate();
-  const { loading, error, encontros, stats, listarEncontros, criarEncontro, atualizarEncontro, obterEstatisticas } = useEncontros();
+  // Mesma tela para coordenação/administração e para o catequista; a API continua sendo quem autoriza.
+  const ehCatequista = useLocation().pathname.startsWith('/catequista');
+  const baseRota = ehCatequista ? '/catequista' : '/coordenador';
+  const { loading, error, encontros, stats, listarEncontros, criarEncontro, atualizarEncontro, cancelarEncontro, obterEstatisticas } = useEncontros();
 
   const [turmas, setTurmas] = useState<Array<{ id: string; nome: string }>>([]);
   const [conteudos, setConteudos] = useState<Array<{ id: string; titulo: string }>>([]);
@@ -51,11 +55,7 @@ export function CoordenadorEncontrosPage() {
 
   const carregarTurmas = async () => {
     try {
-      const response = await fetch('/api/turmas', {
-        headers: {
-          Authorization: `Bearer ${localStorage.getItem('token')}`,
-        },
-      });
+      const response = await fetchWithAuth('/api/turmas?limit=100');
 
       if (!response.ok) throw new Error('Erro ao carregar turmas');
 
@@ -68,11 +68,7 @@ export function CoordenadorEncontrosPage() {
 
   const carregarConteudos = async () => {
     try {
-      const response = await fetch('/api/conteudos', {
-        headers: {
-          Authorization: `Bearer ${localStorage.getItem('token')}`,
-        },
-      });
+      const response = await fetchWithAuth('/api/encontros/conteudos');
 
       if (!response.ok) return;
 
@@ -102,15 +98,18 @@ export function CoordenadorEncontrosPage() {
   };
 
   const handleEditarEncontro = (encontroId: string) => {
-    navigate(`/coordenador/encontros/${encontroId}`);
+    navigate(`${baseRota}/encontros/${encontroId}`);
   };
 
   const handleDeletarEncontro = async (encontroId: string) => {
     if (!confirm('Tem certeza que deseja cancelar este encontro?')) return;
 
+    const motivo = window.prompt('Informe o motivo do cancelamento:')?.trim();
+    if (!motivo) return;
+
     try {
-      // Implementar cancelamento após confirmação
-      console.log('Cancelando encontro:', encontroId);
+      await cancelarEncontro(encontroId, { motivo });
+      await carregarEncontros();
     } catch (err) {
       console.error('Erro ao deletar encontro:', err);
     }
@@ -123,7 +122,7 @@ export function CoordenadorEncontrosPage() {
           <Button
             variant="ghost"
             size="sm"
-            onClick={() => navigate('/coordenador')}
+            onClick={() => navigate(ehCatequista ? '/catequista' : '/coordenador/matriculas')}
           >
             <ArrowLeft className="w-4 h-4 mr-2" />
             Voltar
@@ -173,7 +172,7 @@ export function CoordenadorEncontrosPage() {
             onDelete={handleDeletarEncontro}
             isLoading={loading || turmasLoading}
             canEdit={true}
-            canDelete={true}
+            canDelete={!ehCatequista}
           />
         </CardContent>
       </Card>

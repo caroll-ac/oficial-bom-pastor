@@ -1,30 +1,62 @@
-import { Injectable, NotFoundException, ForbiddenException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  ForbiddenException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
+import { Prisma } from '@prisma/client';
+import { parseId } from '../../common/utils/parse-id';
 import { PrismaService } from '../../common/prisma/prisma.service';
 import { CreateCatequizandoDto, UpdateCatequizandoDto } from './dto/aluno.dto';
 import { UpdateCatequizandoDocumentoDto } from './dto/aluno-documento.dto';
 import { USER_ROLES, UserRole } from '../../common/constants/user-roles';
-import { S3StorageService } from '../../common/storage/s3-storage.service';
+import { DocumentoService } from '../documento/documento.service';
 
 @Injectable()
 export class CatequizandosService {
   constructor(
     private prisma: PrismaService,
-    private storage: S3StorageService,
+    private documentos: DocumentoService,
   ) {}
 
-  private async signDocuments<T extends { documentos: Array<{ fileUrl: string | null }> }>(child: T): Promise<T> {
-    return {
-      ...child,
-      documentos: await Promise.all(
-        child.documentos.map(async (doc) => ({
-          ...doc,
-          fileUrl:
-            doc.fileUrl && /^(pre-matriculas|renovacoes)\//.test(doc.fileUrl)
-              ? await this.storage.getStoredFileUrl(doc.fileUrl)
-              : doc.fileUrl,
-        })),
-      ),
-    };
+  private escopo(userId: string | undefined, role: UserRole | undefined): Prisma.CatequizandoWhereInput | null {
+    if (role === USER_ROLES.RESPONSAVEL) {
+      return { responsavel: { usuarioId: parseId(userId) } };
+    }
+    if (role === USER_ROLES.CATEQUISTA) {
+      return { turma: { catequistas: { some: { catequista: { usuarioId: parseId(userId) } } } } };
+    }
+    return role ? null : { id: -1n };
+  }
+
+  private readonly incluir = {
+    turma: {
+      select: {
+        id: true,
+        nome: true,
+        ano: true,
+        horario: true,
+        local: true,
+        etapa: { select: { id: true, nome: true } },
+      },
+    },
+    matricula: { select: { etapa: { select: { id: true, nome: true } } } },
+    responsavel: { select: { id: true, usuario: { select: { nome: true, email: true, telefone: true } } } },
+  } satisfies Prisma.CatequizandoInclude;
+
+  private formatar<
+    T extends {
+      responsavel: { id: bigint; usuario: { nome: string; email: string; telefone: string | null } };
+      turma: { etapa: { id: bigint; nome: string } } | null;
+      matricula: { etapa: { id: bigint; nome: string } } | null;
+    },
+  >(c: T) {
+    const { usuario, ...resto } = c.responsavel;
+    const { matricula, ...base } = c;
+    // Etapa de referência: a da turma atual; sem turma, a da matrícula (é ela que define as turmas compatíveis).
+    const etapa = c.turma?.etapa ?? matricula?.etapa ?? null;
+    return { ...base, etapa, responsavel: { ...resto, ...usuario } };
   }
 
   async findAll(
@@ -36,241 +68,269 @@ export class CatequizandosService {
     offset: number = 0,
     semTurma?: boolean,
   ) {
-    const where: any = {};
+    const filtros: Prisma.CatequizandoWhereInput[] = [];
+    const escopo = this.escopo(userId, userRole);
+    if (escopo) filtros.push(escopo);
 
-    if (semTurma) {
-      where.turmaId = null;
-    } else if (turmaId) {
-      where.turmaId = turmaId;
+    if (semTurma) filtros.push({ turmaId: null });
+    else if (turmaId) filtros.push({ turmaId: parseId(turmaId, 'Identificador da turma inválido.') });
+
+    // Responsável só enxerga os próprios filhos: o filtro por responsavelId só vale para os demais perfis.
+    if (responsavelId && responsavelId !== 'me' && userRole !== USER_ROLES.RESPONSAVEL) {
+      filtros.push({ responsavelId: parseId(responsavelId, 'Identificador do responsável inválido.') });
     }
 
-    if (userRole === USER_ROLES.RESPONSAVEL) {
-      if (!userId) throw new ForbiddenException('Responsável não identificado');
-      where.responsavelId = userId;
-    } else if (responsavelId && responsavelId !== 'me') {
-      where.responsavelId = responsavelId;
-    }
+    const where: Prisma.CatequizandoWhereInput = { AND: filtros };
+    const take = Math.min(Math.max(Number.isFinite(limit) ? limit : 20, 1), 100);
+    const skip = Math.max(Number.isFinite(offset) ? offset : 0, 0);
 
     const [catequizandos, total] = await Promise.all([
       this.prisma.catequizando.findMany({
         where,
-        include: {
-          turma: true,
-          responsavel: { select: { id: true, nome: true, email: true, telefone: true } },
-          documentos: true,
-        },
-        take: limit,
-        skip: offset,
-        orderBy: { criadoEm: 'desc' },
+        include: this.incluir,
+        take,
+        skip,
+        orderBy: [{ nome: 'asc' }, { id: 'asc' }],
       }),
       this.prisma.catequizando.count({ where }),
     ]);
 
-    return { total, catequizandos: await Promise.all(catequizandos.map((child) => this.signDocuments(child))) };
+    return { total, catequizandos: catequizandos.map((c) => this.formatar(c)) };
   }
 
   async findOne(id: string, userId?: string, userRole?: UserRole) {
-    const catequizando = await this.prisma.catequizando.findUnique({
-      where: { id },
-      include: {
-        turma: true,
-        responsavel: { select: { id: true, nome: true, email: true, telefone: true } },
-        documentos: true,
-        inscricoes: {
-          include: {
-            turma: true,
-          },
-        },
-      },
+    const catId = parseId(id, 'Identificador do catequizando inválido.');
+    const escopo = this.escopo(userId, userRole);
+
+    const catequizando = await this.prisma.catequizando.findFirst({
+      where: { id: catId, ...(escopo ?? {}) },
+      include: this.incluir,
     });
 
     if (!catequizando) {
-      throw new NotFoundException('Catequizando not found');
+      // Perfis com escopo recebem o mesmo erro para "não existe" e "não é seu", sem revelar existência.
+      if (escopo) throw new ForbiddenException('Sem acesso a este catequizando');
+      throw new NotFoundException('Catequizando não encontrado');
     }
 
-    // RESPONSAVEL só pode ver próprios catequizandos
-    if (userRole === USER_ROLES.RESPONSAVEL) {
-      const responsavel = await this.prisma.responsavel.findUnique({
-        where: { id: userId },
-      });
+    return this.formatar(catequizando);
+  }
 
-      if (!responsavel || catequizando.responsavelId !== responsavel.id) {
-        throw new ForbiddenException('You can only view your own children');
-      }
-    }
+  private readonly equipe: UserRole[] = [USER_ROLES.ADMINISTRADOR, USER_ROLES.COORDENADOR, USER_ROLES.SECRETARIA];
 
-    return this.signDocuments(catequizando);
+  /** Responsavel.id do usuário autenticado. O JWT carrega Usuario.id, nunca Responsavel.id. */
+  private async responsavelDoUsuario(userId?: string) {
+    if (!userId) throw new ForbiddenException('Usuário não identificado');
+    const responsavel = await this.prisma.responsavel.findUnique({
+      where: { usuarioId: parseId(userId, 'Identificador do usuário inválido.') },
+      select: { id: true },
+    });
+    if (!responsavel) throw new ForbiddenException('Usuário sem perfil de responsável');
+    return responsavel;
+  }
+
+  private parseData(valor: string, campo: string) {
+    const data = new Date(valor);
+    if (Number.isNaN(data.getTime())) throw new BadRequestException(`${campo} inválida.`);
+    return data;
   }
 
   async create(dto: CreateCatequizandoDto, userId?: string, userRole?: UserRole) {
-    // RESPONSAVEL só pode criar catequizandos para si mesmo
-    if (userRole === USER_ROLES.RESPONSAVEL) {
-      const responsavel = await this.prisma.responsavel.findUnique({
-        where: { id: userId },
-      });
-
-      if (!responsavel || dto.responsavelId !== responsavel.id) {
-        throw new ForbiddenException('You can only create children for yourself');
-      }
+    const ehResponsavel = userRole === USER_ROLES.RESPONSAVEL;
+    if (!ehResponsavel && !(userRole && this.equipe.includes(userRole))) {
+      throw new ForbiddenException('Sem permissão para cadastrar catequizandos');
     }
 
-    const catequizando = await this.prisma.catequizando.create({
+    let responsavelId: bigint;
+    if (ehResponsavel) {
+      // Responsável só cadastra filhos da própria família; a família vem da sessão, não do corpo.
+      const proprio = await this.responsavelDoUsuario(userId);
+      if (
+        dto.responsavelId !== undefined &&
+        parseId(dto.responsavelId, 'Identificador do responsável inválido.') !== proprio.id
+      ) {
+        throw new ForbiddenException('Você só pode cadastrar filhos para si mesmo');
+      }
+      if (dto.turmaId !== undefined) {
+        throw new ForbiddenException('A turma é atribuída pela coordenação');
+      }
+      responsavelId = proprio.id;
+    } else {
+      if (dto.responsavelId === undefined) throw new BadRequestException('Informe o responsável do catequizando.');
+      responsavelId = parseId(dto.responsavelId, 'Identificador do responsável inválido.');
+      const existe = await this.prisma.responsavel.findUnique({ where: { id: responsavelId }, select: { id: true } });
+      if (!existe) throw new NotFoundException('Responsável não encontrado');
+    }
+
+    let turmaId: bigint | undefined;
+    if (dto.turmaId !== undefined) {
+      turmaId = parseId(dto.turmaId, 'Identificador da turma inválido.');
+      const turma = await this.prisma.turma.findUnique({ where: { id: turmaId }, select: { ativa: true } });
+      if (!turma) throw new NotFoundException('Turma não encontrada');
+      if (turma.ativa === false) throw new BadRequestException('A turma informada está inativa');
+    }
+
+    const criado = await this.prisma.catequizando.create({
       data: {
         nome: dto.nome,
-        dataNascimento: new Date(dto.dataNascimento),
-        dataBatismo: dto.dataBatismo ? new Date(dto.dataBatismo) : undefined,
-        cpf: dto.cpf,
-        email: dto.email,
-        telefone: dto.telefone,
+        dataNascimento: this.parseData(dto.dataNascimento, 'Data de nascimento'),
+        sexo: dto.sexo,
         endereco: dto.endereco,
-        turmaId: dto.turmaId,
-        responsavelId: dto.responsavelId,
-        observacoes: dto.observacoes,
+        telefoneEmergencia: dto.telefoneEmergencia,
+        situacao: dto.situacao,
+        dataIngresso: dto.dataIngresso ? this.parseData(dto.dataIngresso, 'Data de ingresso') : undefined,
+        responsavelId,
+        turmaId,
       },
-      include: {
-        turma: true,
-        responsavel: true,
-        documentos: true,
-      },
+      select: { id: true },
     });
 
-    return catequizando;
+    return this.findOne(criado.id.toString(), userId, userRole);
   }
 
   async update(id: string, dto: UpdateCatequizandoDto, userId?: string, userRole?: UserRole) {
-    const catequizando = await this.prisma.catequizando.findUnique({ where: { id } });
+    const catId = parseId(id, 'Identificador do catequizando inválido.');
+    // Catequista não edita cadastro; responsável só os próprios filhos (por usuarioId); equipe, qualquer um.
+    if (userRole !== USER_ROLES.RESPONSAVEL && !(userRole && this.equipe.includes(userRole))) {
+      throw new ForbiddenException('Sem permissão para atualizar catequizandos');
+    }
+    const escopo = this.escopo(userId, userRole);
 
-    if (!catequizando) {
-      throw new NotFoundException('Catequizando not found');
+    const existente = await this.prisma.catequizando.findFirst({
+      where: escopo ? { AND: [{ id: catId }, escopo] } : { id: catId },
+      select: { id: true },
+    });
+    if (!existente) {
+      if (escopo) throw new ForbiddenException('Você só pode atualizar seus próprios filhos');
+      throw new NotFoundException('Catequizando não encontrado');
     }
 
-    // RESPONSAVEL só pode atualizar próprios catequizandos
-    if (userRole === USER_ROLES.RESPONSAVEL) {
-      const responsavel = await this.prisma.responsavel.findUnique({
-        where: { id: userId },
-      });
-
-      if (!responsavel || catequizando.responsavelId !== responsavel.id) {
-        throw new ForbiddenException('You can only update your own children');
-      }
+    // A situação (ativo/inativo) é decisão da coordenação; a turma só muda por PUT :id/turma.
+    if (dto.situacao !== undefined && userRole === USER_ROLES.RESPONSAVEL) {
+      throw new ForbiddenException('A situação é definida pela coordenação');
     }
 
-    const updated = await this.prisma.catequizando.update({
-      where: { id },
+    await this.prisma.catequizando.update({
+      where: { id: catId },
       data: {
-        ...(dto.nome && { nome: dto.nome }),
-        ...(dto.dataNascimento && { dataNascimento: new Date(dto.dataNascimento) }),
-        ...(dto.dataBatismo && { dataBatismo: new Date(dto.dataBatismo) }),
-        ...(dto.cpf !== undefined && { cpf: dto.cpf }),
-        ...(dto.email !== undefined && { email: dto.email }),
-        ...(dto.telefone !== undefined && { telefone: dto.telefone }),
+        ...(dto.nome !== undefined && { nome: dto.nome }),
+        ...(dto.dataNascimento !== undefined && {
+          dataNascimento: this.parseData(dto.dataNascimento, 'Data de nascimento'),
+        }),
+        ...(dto.sexo !== undefined && { sexo: dto.sexo }),
         ...(dto.endereco !== undefined && { endereco: dto.endereco }),
-        ...(dto.turmaId !== undefined && { turmaId: dto.turmaId }),
-        ...(dto.observacoes !== undefined && { observacoes: dto.observacoes }),
-      },
-      include: {
-        turma: true,
-        responsavel: true,
-        documentos: true,
+        ...(dto.telefoneEmergencia !== undefined && { telefoneEmergencia: dto.telefoneEmergencia }),
+        ...(dto.situacao !== undefined && { situacao: dto.situacao }),
+        ...(dto.dataIngresso !== undefined && { dataIngresso: this.parseData(dto.dataIngresso, 'Data de ingresso') }),
       },
     });
 
-    return updated;
+    return this.findOne(id, userId, userRole);
   }
 
   async updateTurma(id: string, turmaId: string | null, userId?: string, userRole?: UserRole) {
-    const catequizando = await this.prisma.catequizando.findUnique({ where: { id } });
-
-    if (!catequizando) {
-      throw new NotFoundException('Catequizando not found');
+    // Atribuir/transferir turma é decisão da coordenação (ou administração). Responsável e catequista não alteram.
+    if (userRole !== USER_ROLES.ADMINISTRADOR && userRole !== USER_ROLES.COORDENADOR) {
+      throw new ForbiddenException('Apenas coordenação ou administração podem alterar a turma do catequizando');
     }
 
-    // RESPONSAVEL só pode atualizar próprios catequizandos
-    if (userRole === USER_ROLES.RESPONSAVEL) {
-      const responsavel = await this.prisma.responsavel.findUnique({
-        where: { id: userId },
-      });
-
-      if (!responsavel || catequizando.responsavelId !== responsavel.id) {
-        throw new ForbiddenException('You can only update your own children');
-      }
-    }
-
-    const updated = await this.prisma.catequizando.update({
-      where: { id },
-      data: {
-        turmaId,
-      },
-      include: {
-        turma: true,
-        responsavel: true,
-        documentos: true,
+    const catId = parseId(id, 'Identificador do catequizando inválido.');
+    const catequizando = await this.prisma.catequizando.findUnique({
+      where: { id: catId },
+      select: {
+        id: true,
+        turmaId: true,
+        turma: { select: { etapaId: true } },
+        matricula: { select: { etapaId: true } },
       },
     });
 
-    return updated;
+    if (!catequizando) {
+      throw new NotFoundException('Catequizando não encontrado');
+    }
+
+    let destinoId: bigint | null = null;
+    if (turmaId !== null && turmaId !== undefined) {
+      destinoId = parseId(turmaId, 'Identificador da turma inválido.');
+      const destino = await this.prisma.turma.findUnique({
+        where: { id: destinoId },
+        select: { id: true, ativa: true, etapaId: true },
+      });
+      if (!destino) throw new NotFoundException('Turma não encontrada');
+      if (destino.ativa === false) throw new BadRequestException('A turma de destino está inativa');
+
+      // Compatível = mesma etapa da turma atual; sem turma, a etapa da matrícula (quando existir).
+      const etapaReferencia = catequizando.turma?.etapaId ?? catequizando.matricula?.etapaId ?? null;
+      if (etapaReferencia !== null && etapaReferencia !== destino.etapaId) {
+        throw new BadRequestException('Turma incompatível: pertence a outra etapa catequética');
+      }
+    }
+
+    // As presenças já registradas continuam ligadas aos encontros da turma anterior: nada é apagado ou reescrito.
+    if (catequizando.turmaId !== destinoId) {
+      await this.prisma.catequizando.update({ where: { id: catId }, data: { turmaId: destinoId } });
+    }
+
+    return this.findOne(id, userId, userRole);
   }
 
+  /**
+   * Documentos pertencem à matrícula (tabela documento). Esta rota só revisa (aprova/pendencia) um documento
+   * já enviado pelo fluxo de matrícula; o envio de arquivos continua em POST /matriculas/:id/documentos.
+   */
   async upsertDocumento(id: string, dto: UpdateCatequizandoDocumentoDto, userId?: string, userRole?: UserRole) {
+    if (!userRole || !this.equipe.includes(userRole)) {
+      throw new ForbiddenException('Apenas a equipe pode revisar documentos');
+    }
+    if (!userId) throw new ForbiddenException('Usuário não identificado');
+    const catId = parseId(id, 'Identificador do catequizando inválido.');
     const catequizando = await this.prisma.catequizando.findUnique({
-      where: { id },
-      include: { responsavel: true },
+      where: { id: catId },
+      select: { matriculaId: true },
     });
+    if (!catequizando) throw new NotFoundException('Catequizando não encontrado');
+    if (!catequizando.matriculaId)
+      throw new NotFoundException('Catequizando sem matrícula: não há documentos vinculados');
 
-    if (!catequizando) {
-      throw new NotFoundException('Catequizando not found');
+    const documento = await this.prisma.documento.findFirst({
+      where: { matriculaId: catequizando.matriculaId, tipoDocumento: dto.tipo },
+      orderBy: { id: 'desc' },
+      select: { id: true },
+    });
+    if (!documento) {
+      throw new NotFoundException('Documento não enviado. Envie o arquivo em POST /matriculas/:id/documentos');
     }
 
-    if (userRole === USER_ROLES.RESPONSAVEL) {
-      const responsavel = await this.prisma.responsavel.findUnique({
-        where: { id: userId },
-      });
+    return this.documentos.atualizar(catequizando.matriculaId.toString(), documento.id.toString(), userId, {
+      status: dto.aprovado ? 'APROVADO' : 'PENDENTE',
+    });
+  }
 
-      if (!responsavel || catequizando.responsavelId !== responsavel.id) {
-        throw new ForbiddenException('You can only update your own children');
-      }
+  /** Exclusão definitiva só de cadastro sem nenhum histórico; caso contrário, inativar via PATCH situacao. */
+  async remove(id: string, userId?: string, userRole?: UserRole) {
+    if (userRole !== USER_ROLES.ADMINISTRADOR) {
+      throw new ForbiddenException('Apenas administradores podem excluir catequizandos');
     }
-
-    const uploadDate = dto.uploadDate ? new Date(dto.uploadDate) : undefined;
-
-    const documento = await this.prisma.catequizandoDocumento.upsert({
-      where: {
-        catequizandoId_tipo: {
-          catequizandoId: id,
-          tipo: dto.tipo,
+    const catId = parseId(id, 'Identificador do catequizando inválido.');
+    const catequizando = await this.prisma.catequizando.findUnique({
+      where: { id: catId },
+      select: {
+        matriculaId: true,
+        _count: {
+          select: { frequencias: true, reposicoes: true, participacoes: true, sacramentos: true, renovacoes: true },
         },
       },
-      update: {
-        ...(dto.status !== undefined && { status: dto.status }),
-        ...(dto.uploadDate !== undefined && { uploadDate }),
-        ...(dto.fileUrl !== undefined && { fileUrl: dto.fileUrl }),
-      },
-      create: {
-        catequizandoId: id,
-        tipo: dto.tipo,
-        status: dto.status ?? false,
-        uploadDate,
-        fileUrl: dto.fileUrl,
-      },
     });
+    if (!catequizando) throw new NotFoundException('Catequizando não encontrado');
 
-    return documento;
-  }
-
-  async remove(id: string, userId?: string, userRole?: UserRole) {
-    const catequizando = await this.prisma.catequizando.findUnique({ where: { id } });
-
-    if (!catequizando) {
-      throw new NotFoundException('Catequizando not found');
+    const temHistorico = catequizando.matriculaId !== null || Object.values(catequizando._count).some((n) => n > 0);
+    if (temHistorico) {
+      throw new ConflictException(
+        'Catequizando possui histórico (matrícula, frequência, reposição, evento, sacramento ou renovação) e não pode ser excluído. Altere a situação para inativo.',
+      );
     }
 
-    // Apenas ADMIN pode deletar
-    if (userRole !== USER_ROLES.ADMINISTRADOR) {
-      throw new ForbiddenException('Only admins can delete catequizandos');
-    }
-
-    await this.prisma.catequizando.delete({ where: { id } });
-
-    return { message: 'Catequizando deleted successfully' };
+    await this.prisma.catequizando.delete({ where: { id: catId } });
+    return { message: 'Catequizando excluído com sucesso' };
   }
 }

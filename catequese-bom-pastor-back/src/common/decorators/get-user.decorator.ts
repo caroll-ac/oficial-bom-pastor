@@ -4,8 +4,8 @@ export const GetUser = createParamDecorator((data: string | undefined, ctx: Exec
   const request = ctx.switchToHttp().getRequest();
   const user = request.user;
 
-  if (data === 'role' && Array.isArray(user?.perfis) && user.perfis.length !== 1) {
-    throw new ForbiddenException('Esta operação ainda não suporta múltiplos perfis.');
+  if (data === 'role' && !user?.role) {
+    throw new ForbiddenException('Não foi possível determinar o perfil desta operação.');
   }
 
   return data ? user?.[data] : user;

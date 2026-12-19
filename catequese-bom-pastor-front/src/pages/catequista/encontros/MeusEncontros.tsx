@@ -1,3 +1,4 @@
+import { fetchWithAuth } from '@/lib/api';
 import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -28,10 +29,7 @@ export function CatequistaEncontrosPage() {
   const carregarTurmas = async () => {
     try {
       setTurmasLoading(true);
-      const response = await fetch('/api/turmas', {
-        headers: {
-          Authorization: `Bearer ${localStorage.getItem('token')}`,
-        },
+      const response = await fetchWithAuth('/api/area-catequista/turmas', {
       });
 
       if (!response.ok) throw new Error('Erro ao carregar turmas');

@@ -1,3 +1,4 @@
+import { fetchWithAuth } from '@/lib/api';
 import { useState } from 'react';
 
 export interface EncontroCatequetico {
@@ -23,6 +24,7 @@ export interface EncontroCatequetico {
   frequencias?: Array<{
     id: string;
     catequizandoId: string;
+    nomeCatequizando?: string;
     status: string;
   }>;
   totalParticipantes?: number;
@@ -66,9 +68,7 @@ export const useEncontros = () => {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const getToken = () => localStorage.getItem('token');
   const getHeaders = () => ({
-    Authorization: `Bearer ${getToken()}`,
     'Content-Type': 'application/json',
   });
 
@@ -82,7 +82,7 @@ export const useEncontros = () => {
       params.append('limit', limit.toString());
       params.append('offset', offset.toString());
 
-      const response = await fetch(`/api/encontros?${params.toString()}`, {
+      const response = await fetchWithAuth(`/api/encontros?${params.toString()}`, {
         headers: getHeaders(),
       });
 
@@ -107,7 +107,7 @@ export const useEncontros = () => {
       setLoading(true);
       setError(null);
 
-      const response = await fetch(`/api/encontros/${id}`, {
+      const response = await fetchWithAuth(`/api/encontros/${id}`, {
         headers: getHeaders(),
       });
 
@@ -132,7 +132,7 @@ export const useEncontros = () => {
       setLoading(true);
       setError(null);
 
-      const response = await fetch('/api/encontros', {
+      const response = await fetchWithAuth('/api/encontros', {
         method: 'POST',
         headers: getHeaders(),
         body: JSON.stringify(dto),
@@ -159,7 +159,7 @@ export const useEncontros = () => {
       setLoading(true);
       setError(null);
 
-      const response = await fetch(`/api/encontros/${id}`, {
+      const response = await fetchWithAuth(`/api/encontros/${id}`, {
         method: 'PATCH',
         headers: getHeaders(),
         body: JSON.stringify(dto),
@@ -187,7 +187,7 @@ export const useEncontros = () => {
       setLoading(true);
       setError(null);
 
-      const response = await fetch(`/api/encontros/${id}`, {
+      const response = await fetchWithAuth(`/api/encontros/${id}`, {
         method: 'DELETE',
         headers: getHeaders(),
         body: JSON.stringify(dto),
@@ -214,7 +214,7 @@ export const useEncontros = () => {
       setLoading(true);
       setError(null);
 
-      const response = await fetch('/api/encontros/estatisticas', {
+      const response = await fetchWithAuth('/api/encontros/estatisticas', {
         headers: getHeaders(),
       });
 

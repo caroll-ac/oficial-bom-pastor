@@ -1,3 +1,4 @@
+import './common/utils/bigint-json';
 import { Module } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
 import { APP_GUARD } from '@nestjs/core';
@@ -7,9 +8,9 @@ import { RolesGuard } from './common/guards/roles.guard';
 import { CurrentUserGuard } from './common/guards/current-user.guard';
 import { AuthModule } from './modules/auth/auth.module';
 import { JwtAuthGuard } from './modules/auth/guards/jwt-auth.guard';
-// import { TurmasModule } from './modules/turmas/turmas.module';
-// import { CatequizandosModule } from './modules/alunos/alunos.module';
-// import { ResponsaveisModule } from './modules/responsaveis/responsaveis.module';
+import { TurmasModule } from './modules/turmas/turmas.module';
+import { CatequizandosModule } from './modules/alunos/alunos.module';
+import { ResponsaveisModule } from './modules/responsaveis/responsaveis.module';
 // import { InscricoesModule } from './modules/inscricoes/inscricoes.module';
 // import { PagamentosModule } from './modules/pagamentos/pagamentos.module';
 // import { MateriaisModule } from './modules/materiais/materiais.module';
@@ -62,9 +63,9 @@ import { EncontrosModule } from './modules/encontros/encontros.module';
     UsersModule,
     FrequenciaModule,
     EncontrosModule,
-    // TurmasModule,
-    // CatequizandosModule,
-    // ResponsaveisModule,
+    TurmasModule,
+    CatequizandosModule,
+    ResponsaveisModule,
     // InscricoesModule,
     // PagamentosModule,
     // MateriaisModule,

@@ -1,49 +1,117 @@
 import { INestApplication, ValidationPipe } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
-import { JwtService } from '@nestjs/jwt';
+import * as bcrypt from 'bcrypt';
 import * as request from 'supertest';
 import { AppModule } from '../src/app.module';
+import { MailerService } from '../src/common/mailer/mailer.service';
 import { PrismaService } from '../src/common/prisma/prisma.service';
 import { S3StorageService } from '../src/common/storage/s3-storage.service';
-import { MailerService } from '../src/common/mailer/mailer.service';
 
+// Este e2e grava no banco. Só roda com TEST_DATABASE_URL e somente no PostgreSQL isolado de homologação.
 const databaseUrl = process.env.TEST_DATABASE_URL;
 const describeDatabase = databaseUrl ? describe : describe.skip;
 
-describeDatabase('Pré-matrícula e renovação (banco de teste)', () => {
+const ISOLATED_HOSTS = ['localhost', '127.0.0.1'];
+const ISOLATED_PORT = '55433';
+const ISOLATED_DATABASE = 'catequese_homolog_test';
+
+function assertIsolatedDatabase(url: string) {
+  const parsed = new URL(url);
+  const database = parsed.pathname.replace(/^\//, '');
+  if (!ISOLATED_HOSTS.includes(parsed.hostname) || parsed.port !== ISOLATED_PORT || database !== ISOLATED_DATABASE) {
+    throw new Error(
+      `TEST_DATABASE_URL deve apontar para localhost:${ISOLATED_PORT}/${ISOLATED_DATABASE}. Teste e2e abortado sem tocar no banco.`,
+    );
+  }
+}
+
+type SentMail = { to: string[]; subject: string; text: string };
+
+describeDatabase('Matrícula, conta do responsável e rematrícula (PostgreSQL isolado)', () => {
   let app: INestApplication;
   let prisma: PrismaService;
-  let adminToken: string;
-  let parentToken: string;
-  let otherToken: string;
-  let adminId: string;
-  let parentId: string;
-  let otherId: string;
-  let preId: string;
+  const suffix = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+  const password = 'Senha-E2E-Segura-1!';
+  const newPassword = 'Responsavel-E2E-9!';
+  const email = (name: string) => `${name}-${suffix}@example.invalid`;
+  const parentEmail = email('responsavel');
+  const otherEmail = email('outro');
+  const staff = {
+    admin: { email: email('admin'), perfil: 'ADMINISTRADOR' },
+    secretaria: { email: email('secretaria'), perfil: 'SECRETARIA' },
+    coordenador: { email: email('coordenador'), perfil: 'COORDENADOR' },
+  };
+  const tokens: Record<string, string> = {};
+  const mails: SentMail[] = [];
+  const stored = new Set<string>();
+  const createdUserEmails = [parentEmail, otherEmail, ...Object.values(staff).map((item) => item.email)];
+  let originalPeriod: Date | null = null;
+  let hadPeriodRow = false;
+  let etapaId: string;
+  let matriculaId: string;
   let childId: string;
+  let secondChildId: string;
   let renewalId: string;
-  const suffix = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
-  const parentEmail = `family-${suffix}@example.invalid`;
-  const uploads: string[] = [];
+  const year = new Date().getFullYear();
+  const http = () => app.getHttpServer();
+  const bearer = (token: string) => `Bearer ${token}`;
+  const pdf = (name: string) => ({ filename: name, contentType: 'application/pdf' });
+
+  const login = async (userEmail: string, userPassword: string) => {
+    const response = await request(http()).post('/api/auth/login').send({ email: userEmail, senha: userPassword });
+    expect([200, 201]).toContain(response.status);
+    return response.body.accessToken as string;
+  };
+
+  const renewalRequest = (token: string, childIdValue: string, withDocuments: boolean) => {
+    const req = request(http())
+      .post('/api/renovacoes')
+      .set('Authorization', bearer(token))
+      .field('catequizandoId', childIdValue)
+      .field('ano', String(year))
+      .attach('comprovantePix', Buffer.from('pix'), pdf('pix.pdf'));
+    return withDocuments
+      ? req
+          .attach('certificadoBatismo', Buffer.from('batismo'), pdf('batismo.pdf'))
+          .attach('comprovanteEndereco', Buffer.from('endereco'), pdf('endereco.pdf'))
+          .attach('certidaoNascimento', Buffer.from('nascimento'), pdf('nascimento.pdf'))
+      : req;
+  };
 
   beforeAll(async () => {
+    assertIsolatedDatabase(databaseUrl as string);
     process.env.DATABASE_URL = databaseUrl;
     process.env.JWT_SECRET = 'test-secret-for-isolated-e2e';
     process.env.JWT_REFRESH_SECRET = 'test-refresh-secret-for-isolated-e2e';
     delete process.env.DISABLE_AUTH;
+
+    // Somente serviços externos são substituídos (S3 e SMTP). Autenticação, guards e banco são os reais.
     const module = await Test.createTestingModule({ imports: [AppModule] })
       .overrideProvider(S3StorageService)
       .useValue({
+        uploadPrivateBufferDocument: async (_buffer: Buffer, _mime: string, folder: string, label: string) => {
+          const key = `${folder}/${suffix}-${label}-${stored.size}`;
+          stored.add(key);
+          return key;
+        },
         uploadBufferDocument: async (_buffer: Buffer, _mime: string, folder: string, label: string) => {
-          const key = `${folder}/${suffix}-${label}`;
-          uploads.push(key);
+          const key = `${folder}/${suffix}-${label}-${stored.size}`;
+          stored.add(key);
           return { key, url: `https://storage.invalid/${key}` };
         },
+        getPrivateFileUrl: async (key: string) => `https://storage.invalid/${key}`,
         getStoredFileUrl: async (key: string) => `https://storage.invalid/${key}`,
-        deleteObject: async () => undefined,
+        deleteObject: async (key: string) => {
+          stored.delete(key);
+        },
       })
       .overrideProvider(MailerService)
-      .useValue({ sendMail: async () => ({ skipped: true }) })
+      .useValue({
+        sendMail: async (mail: SentMail) => {
+          mails.push(mail);
+          return { skipped: false };
+        },
+      })
       .compile();
     app = module.createNestApplication();
     app.setGlobalPrefix('api');
@@ -57,203 +125,270 @@ describeDatabase('Pré-matrícula e renovação (banco de teste)', () => {
     );
     await app.init();
     prisma = app.get(PrismaService);
-    const admin = await prisma.administrador.create({
-      data: { email: `admin-${suffix}@example.invalid`, nome: 'Admin teste', senha: 'unused' },
+
+    const [{ current_database: currentDatabase }] = await prisma.$queryRaw<{ current_database: string }[]>`
+      SELECT current_database()
+    `;
+    if (currentDatabase !== ISOLATED_DATABASE) {
+      throw new Error(`Conectado a "${currentDatabase}", não ao banco isolado. Teste e2e abortado.`);
+    }
+
+    const period = await prisma.renovacaoConfiguracao.findUnique({ where: { id: 1 } });
+    hadPeriodRow = Boolean(period);
+    originalPeriod = period?.dataLiberacao ?? null;
+
+    const passwordHash = await bcrypt.hash(password, 4);
+    for (const nome of ['ADMINISTRADOR', 'SECRETARIA', 'COORDENADOR', 'RESPONSAVEL']) {
+      await prisma.perfil.upsert({ where: { nome }, create: { nome }, update: {} });
+    }
+    const perfil = async (nome: string) => (await prisma.perfil.findUniqueOrThrow({ where: { nome } })).id;
+    for (const [key, item] of Object.entries(staff)) {
+      await prisma.usuario.create({
+        data: {
+          nome: `E2E ${key}`,
+          email: item.email,
+          senha: passwordHash,
+          ativo: true,
+          primeiroAcesso: false,
+          perfis: { create: { perfilId: await perfil(item.perfil) } },
+        },
+      });
+    }
+    await prisma.usuario.create({
+      data: {
+        nome: 'Outro responsável E2E',
+        email: otherEmail,
+        senha: passwordHash,
+        ativo: true,
+        primeiroAcesso: false,
+        perfis: { create: { perfilId: await perfil('RESPONSAVEL') } },
+        responsavel: { create: { cpf: '00000000002', parentesco: 'Mãe' } },
+      },
     });
-    const other = await prisma.responsavel.create({
-      data: { email: `other-${suffix}@example.invalid`, nome: 'Outro', senha: 'unused' },
+    const etapa = await prisma.etapaCatequetica.create({
+      data: { nome: `Etapa E2E ${suffix}`, ordem: 9999, ativa: true },
     });
-    adminId = admin.id;
-    otherId = other.id;
-    const jwt = new JwtService({ secret: process.env.JWT_SECRET });
-    adminToken = jwt.sign({ sub: admin.id, tipoUsuario: 'ADMINISTRADOR' });
-    otherToken = jwt.sign({ sub: other.id, tipoUsuario: 'RESPONSAVEL' });
+    etapaId = etapa.id.toString();
+
+    for (const [key, item] of Object.entries(staff)) tokens[key] = await login(item.email, password);
+    tokens.other = await login(otherEmail, password);
   });
 
   afterAll(async () => {
-    if (prisma) {
-      if (preId) await prisma.preMatricula.deleteMany({ where: { id: preId } });
-      if (parentId) await prisma.responsavel.deleteMany({ where: { id: parentId } });
-      if (otherId) await prisma.responsavel.deleteMany({ where: { id: otherId } });
-      if (adminId) await prisma.administrador.deleteMany({ where: { id: adminId } });
+    try {
+      if (prisma) {
+        const where = { email: { in: createdUserEmails } };
+        await prisma.renovacao.deleteMany({ where: { responsavel: { usuario: where } } });
+        await prisma.catequizando.deleteMany({ where: { responsavel: { usuario: where } } });
+        await prisma.matricula.deleteMany({ where: { responsavelEmail: parentEmail } });
+        await prisma.usuario.deleteMany({ where });
+        if (etapaId) await prisma.etapaCatequetica.deleteMany({ where: { id: BigInt(etapaId) } });
+        if (hadPeriodRow || originalPeriod) {
+          await prisma.renovacaoConfiguracao.upsert({
+            where: { id: 1 },
+            create: { id: 1, dataLiberacao: originalPeriod },
+            update: { dataLiberacao: originalPeriod },
+          });
+        } else {
+          await prisma.renovacaoConfiguracao.deleteMany({ where: { id: 1 } });
+        }
+      }
+    } finally {
+      if (app) await app.close();
     }
-    if (app) await app.close();
   });
 
-  it('recebe todos os dados e documentos e apresenta-os à coordenação', async () => {
-    await request(app.getHttpServer())
-      .post('/api/pre-matriculas')
-      .field('nomeCatequizando', 'Criança Teste')
-      .field('dataNascimento', '2015-05-12')
-      .field('nomePai', 'Pai Teste')
-      .field('email', parentEmail)
-      .field('telefone', '(11) 99999-9999')
-      .field('aceiteTermos', 'true')
-      .expect(400);
-    const response = await request(app.getHttpServer())
-      .post('/api/pre-matriculas')
-      .field('nomeCatequizando', 'Criança Teste')
-      .field('dataNascimento', '2015-05-12')
-      .field('nomePai', 'Pai Teste')
-      .field('sacramentosPai', 'BATISMO,CRISMA')
-      .field('email', parentEmail)
-      .field('telefone', '(11) 99999-9999')
-      .field('alergiasProblemasSaude', 'Informação de teste')
-      .field('aceiteTermos', 'true')
-      .attach('certificadoBatismo', Buffer.from('documento teste'), {
-        filename: 'batismo.pdf',
-        contentType: 'application/pdf',
-      })
-      .attach('comprovanteEndereco', Buffer.from('documento teste'), {
-        filename: 'endereco.pdf',
-        contentType: 'application/pdf',
-      })
-      .attach('certidaoDeNascimento', Buffer.from('documento teste'), {
-        filename: 'nascimento.pdf',
-        contentType: 'application/pdf',
-      })
+  it('recebe a matrícula pública com documentos e a apresenta à equipe autorizada', async () => {
+    const documentos = JSON.stringify([
+      { nomeArquivo: 'batismo.pdf', tipoDocumento: 'CERTIFICADO_BATISMO' },
+      { nomeArquivo: 'endereco.pdf', tipoDocumento: 'COMPROVANTE_ENDERECO' },
+      { nomeArquivo: 'nascimento.pdf', tipoDocumento: 'CERTIDAO_NASCIMENTO' },
+    ]);
+    const submit = () =>
+      request(http())
+        .post('/api/matriculas')
+        .field('responsavelNome', 'Responsável E2E')
+        .field('responsavelCpf', '00000000001')
+        .field('responsavelParentesco', 'Mãe')
+        .field('responsavelDataNascimento', '1985-04-10')
+        .field('responsavelTelefone', '11999999999')
+        .field('responsavelWhatsapp', '11999999999')
+        .field('responsavelEmail', parentEmail)
+        .field('catequizandoNome', 'Criança E2E')
+        .field('catequizandoDataNascimento', '2015-05-12')
+        .field('catequizandoEndereco', 'Rua de Teste, 1')
+        .field('catequizandoTelefoneEmergencia', '11988888888')
+        .field('etapaId', etapaId)
+        .field('documentos', documentos);
+
+    // Sem arquivos correspondentes aos documentos informados a matrícula é recusada e nada é gravado.
+    await submit().expect(400);
+    expect(await prisma.matricula.count({ where: { responsavelEmail: parentEmail } })).toBe(0);
+
+    const created = await submit()
+      .attach('CERTIFICADO_BATISMO', Buffer.from('batismo'), pdf('batismo.pdf'))
+      .attach('COMPROVANTE_ENDERECO', Buffer.from('endereco'), pdf('endereco.pdf'))
+      .attach('CERTIDAO_NASCIMENTO', Buffer.from('nascimento'), pdf('nascimento.pdf'))
       .expect(201);
-    preId = response.body.id;
-    const stored = await prisma.preMatricula.findUnique({ where: { id: preId } });
-    expect(stored.aceiteTermosEm).not.toBeNull();
-    const list = await request(app.getHttpServer())
-      .get('/api/pre-matriculas?status=PENDING')
-      .set('Authorization', `Bearer ${adminToken}`)
+    expect(created.body.status).toBe('PENDENTE');
+    matriculaId = created.body.id;
+
+    await request(http()).get('/api/matriculas').expect(401);
+    await request(http()).get('/api/matriculas').set('Authorization', bearer(tokens.other)).expect(403);
+    const detail = await request(http())
+      .get(`/api/matriculas/${matriculaId}`)
+      .set('Authorization', bearer(tokens.secretaria))
       .expect(200);
-    const application = list.body.preMatriculas.find((item: { id: string }) => item.id === preId);
-    expect(application).toMatchObject({
-      nomePai: 'Pai Teste',
-      sacramentosPai: 'BATISMO,CRISMA',
-      alergiasProblemasSaude: 'Informação de teste',
-    });
-    expect(application.CertificadoBatismo).toContain('storage.invalid');
-    await request(app.getHttpServer())
-      .get('/api/pre-matriculas')
-      .set('Authorization', `Bearer ${otherToken}`)
+    expect(detail.body).toMatchObject({ protocolo: matriculaId, status: 'PENDENTE' });
+    expect(detail.body.documentos).toHaveLength(3);
+    expect(detail.body.documentos.every((item: { arquivoDisponivel: boolean }) => item.arquivoDisponivel)).toBe(true);
+  });
+
+  it('exige parecer da Secretaria por perfil e cria a conta apenas na aprovação do Coordenador', async () => {
+    const secretaria = bearer(tokens.secretaria);
+    const coordenador = bearer(tokens.coordenador);
+    const parecer = { resultado: 'DOCUMENTACAO_OK', parecer: 'Documentação conferida' };
+    await request(http()).post(`/api/matriculas/${matriculaId}/parecer-secretaria`).send(parecer).expect(401);
+    await request(http())
+      .post(`/api/matriculas/${matriculaId}/parecer-secretaria`)
+      .set('Authorization', bearer(tokens.other))
+      .send(parecer)
       .expect(403);
-  });
-
-  it('aprova sem perder documentos e permite solicitar renovação com Pix', async () => {
-    await request(app.getHttpServer())
-      .put(`/api/pre-matriculas/${preId}/approve`)
-      .set('Authorization', `Bearer ${adminToken}`)
-      .send({})
-      .expect(200);
-    const parent = await prisma.responsavel.findUnique({ where: { email: parentEmail } });
-    parentId = parent.id;
-    const child = await prisma.catequizando.findFirst({
-      where: { responsavelId: parent.id },
-      include: { documentos: true },
-    });
-    childId = child.id;
-    expect(child.documentos).toHaveLength(3);
-    parentToken = new JwtService({ secret: process.env.JWT_SECRET }).sign({
-      sub: parent.id,
-      tipoUsuario: 'RESPONSAVEL',
-    });
-    const otherChildren = await request(app.getHttpServer())
-      .get('/api/catequizandos')
-      .set('Authorization', `Bearer ${otherToken}`)
-      .expect(200);
-    expect(otherChildren.body.catequizandos.some((item: { id: string }) => item.id === child.id)).toBe(false);
-    const mine = await request(app.getHttpServer())
-      .get('/api/renovacoes/me')
-      .set('Authorization', `Bearer ${parentToken}`)
-      .expect(200);
-    expect(mine.body.catequizandos[0].documentosFaltantes).toEqual([]);
-    const year = new Date().getFullYear() + 1;
-    await request(app.getHttpServer())
-      .post('/api/renovacoes')
-      .set('Authorization', `Bearer ${otherToken}`)
-      .field('catequizandoId', childId)
-      .field('ano', year)
-      .attach('comprovantePix', Buffer.from('pix'), { filename: 'pix.pdf', contentType: 'application/pdf' })
-      .expect(404);
-    const result = await request(app.getHttpServer())
-      .post('/api/renovacoes')
-      .set('Authorization', `Bearer ${parentToken}`)
-      .field('catequizandoId', childId)
-      .field('ano', year)
-      .attach('comprovantePix', Buffer.from('pix'), { filename: 'pix.pdf', contentType: 'application/pdf' })
+    await request(http())
+      .post(`/api/matriculas/${matriculaId}/parecer-secretaria`)
+      .set('Authorization', secretaria)
+      .send(parecer)
       .expect(201);
-    renewalId = result.body.id;
-    await request(app.getHttpServer())
-      .post('/api/renovacoes')
-      .set('Authorization', `Bearer ${parentToken}`)
-      .field('catequizandoId', childId)
-      .field('ano', year)
-      .attach('comprovantePix', Buffer.from('pix'), { filename: 'pix.pdf', contentType: 'application/pdf' })
+
+    const decisao = { resultado: 'APROVADA', parecer: 'Aprovada pela coordenação' };
+    await request(http())
+      .post(`/api/matriculas/${matriculaId}/decisao-coordenador`)
+      .set('Authorization', secretaria)
+      .send(decisao)
+      .expect(403);
+    expect(await prisma.usuario.count({ where: { email: parentEmail } })).toBe(0);
+
+    const approved = await request(http())
+      .post(`/api/matriculas/${matriculaId}/decisao-coordenador`)
+      .set('Authorization', coordenador)
+      .send(decisao)
+      .expect(201);
+    expect(approved.body).toMatchObject({ status: 'APROVADA', emailEnviado: true });
+    await request(http())
+      .post(`/api/matriculas/${matriculaId}/decisao-coordenador`)
+      .set('Authorization', coordenador)
+      .send(decisao)
       .expect(409);
-    await request(app.getHttpServer()).get('/api/renovacoes').set('Authorization', `Bearer ${parentToken}`).expect(403);
-    const list = await request(app.getHttpServer())
-      .get('/api/renovacoes')
-      .set('Authorization', `Bearer ${adminToken}`)
-      .expect(200);
-    const entry = list.body.find((item: { id: string }) => item.id === renewalId);
-    expect(entry.comprovanteUrl).toContain('comprovantePix');
-    expect(entry.documentos.every((doc: { url: string }) => Boolean(doc.url))).toBe(true);
-    await request(app.getHttpServer())
-      .patch(`/api/renovacoes/${renewalId}`)
-      .set('Authorization', `Bearer ${adminToken}`)
-      .send({ status: 'REJECTED' })
-      .expect(400);
-    await request(app.getHttpServer())
-      .patch(`/api/renovacoes/${renewalId}`)
-      .set('Authorization', `Bearer ${adminToken}`)
-      .send({ status: 'APPROVED' })
-      .expect(200);
-    const updated = await request(app.getHttpServer())
-      .get('/api/renovacoes/me')
-      .set('Authorization', `Bearer ${parentToken}`)
-      .expect(200);
-    expect(updated.body.renovacoes[0].status).toBe('APPROVED');
-    expect(uploads).toHaveLength(4);
+
+    const usuario = await prisma.usuario.findUniqueOrThrow({
+      where: { email: parentEmail },
+      include: { responsavel: true, perfis: { include: { perfil: true } } },
+    });
+    expect(usuario.primeiroAcesso).toBe(true);
+    expect(usuario.perfis.map((item) => item.perfil.nome)).toEqual(['RESPONSAVEL']);
+    const matricula = await prisma.matricula.findUniqueOrThrow({
+      where: { id: BigInt(matriculaId) },
+      include: { catequizando: true },
+    });
+    expect(matricula.responsavelId).toBe(usuario.responsavel?.id);
+    expect(matricula.catequizando?.responsavelId).toBe(usuario.responsavel?.id);
+    childId = (matricula.catequizando?.id as bigint).toString();
   });
 
-  it('exige documentos faltantes e permite reenviar após recusa', async () => {
-    const child = await prisma.catequizando.create({
-      data: { nome: 'Segundo teste', dataNascimento: new Date('2016-01-01'), responsavelId: parentId },
-    });
-    const year = new Date().getFullYear() + 1;
-    await request(app.getHttpServer())
-      .post('/api/renovacoes')
-      .set('Authorization', `Bearer ${parentToken}`)
-      .field('catequizandoId', child.id)
-      .field('ano', year)
-      .attach('comprovantePix', Buffer.from('pix'), { filename: 'pix.pdf', contentType: 'application/pdf' })
+  it('entrega o convite de primeiro acesso e libera o login só depois de definir a senha', async () => {
+    await request(http()).post('/api/auth/login').send({ email: parentEmail, senha: password }).expect(401);
+    const invite = mails.find((mail) => mail.to.includes(parentEmail) && /criar-senha\?token=/.test(mail.text));
+    const token = invite?.text.match(/token=([0-9a-f]{64})/)?.[1];
+    expect(token).toBeDefined();
+
+    await request(http()).get('/api/auth/password-setup').query({ token }).expect(200);
+    await request(http())
+      .post('/api/auth/password-setup')
+      .send({ token, senha: 'curta', confirmacao: 'curta' })
       .expect(400);
-    const send = () =>
-      request(app.getHttpServer())
-        .post('/api/renovacoes')
-        .set('Authorization', `Bearer ${parentToken}`)
-        .field('catequizandoId', child.id)
-        .field('ano', year)
-        .attach('comprovantePix', Buffer.from('pix'), { filename: 'pix.pdf', contentType: 'application/pdf' });
-    const result = await send()
-      .attach('certificadoBatismo', Buffer.from('teste'), { filename: 'batismo.pdf', contentType: 'application/pdf' })
-      .attach('comprovanteEndereco', Buffer.from('teste'), { filename: 'endereco.pdf', contentType: 'application/pdf' })
-      .attach('certidaoNascimento', Buffer.from('teste'), {
-        filename: 'nascimento.pdf',
-        contentType: 'application/pdf',
-      })
-      .expect(201);
-    await request(app.getHttpServer())
-      .patch(`/api/renovacoes/${result.body.id}`)
-      .set('Authorization', `Bearer ${adminToken}`)
+    const setup = await request(http())
+      .post('/api/auth/password-setup')
+      .send({ token, senha: newPassword, confirmacao: newPassword });
+    expect([200, 201]).toContain(setup.status);
+    // O convite é de uso único.
+    await request(http())
+      .post('/api/auth/password-setup')
+      .send({ token, senha: newPassword, confirmacao: newPassword })
+      .expect(400);
+
+    tokens.parent = await login(parentEmail, newPassword);
+    const mine = await request(http()).get('/api/matriculas/minhas').set('Authorization', bearer(tokens.parent)).expect(200);
+    expect(mine.body.map((item: { id: string }) => item.id)).toEqual([matriculaId]);
+    const others = await request(http()).get('/api/matriculas/minhas').set('Authorization', bearer(tokens.other)).expect(200);
+    expect(others.body).toEqual([]);
+  });
+
+  it('respeita o período de rematrícula, a propriedade do catequizando e a decisão da equipe', async () => {
+    const admin = bearer(tokens.admin);
+    const parent = bearer(tokens.parent);
+    await request(http()).delete('/api/renovacoes/periodo').set('Authorization', admin).expect(200);
+    await request(http()).put('/api/renovacoes/periodo').set('Authorization', parent).send({ dataLiberacao: '2000-01-01' }).expect(403);
+    await renewalRequest(tokens.parent, childId, true).expect(403);
+
+    const opened = await request(http())
+      .put('/api/renovacoes/periodo')
+      .set('Authorization', admin)
+      .send({ dataLiberacao: '2000-01-01' })
+      .expect(200);
+    expect(opened.body.aberta).toBe(true);
+
+    const before = await request(http()).get('/api/renovacoes/me').set('Authorization', parent).expect(200);
+    const child = before.body.catequizandos.find((item: { id: string }) => item.id === childId);
+    expect(child.documentosFaltantes.sort()).toEqual(['certidaoNascimento', 'certificadoBatismo', 'comprovanteEndereco']);
+    const otherChildren = await request(http()).get('/api/renovacoes/me').set('Authorization', bearer(tokens.other)).expect(200);
+    expect(otherChildren.body.catequizandos.some((item: { id: string }) => item.id === childId)).toBe(false);
+
+    await renewalRequest(tokens.other, childId, true).expect(404);
+    await renewalRequest(tokens.parent, childId, false).expect(400);
+    const created = await renewalRequest(tokens.parent, childId, true).expect(201);
+    expect(created.body.status).toBe('PENDING');
+    renewalId = created.body.id;
+    await renewalRequest(tokens.parent, childId, true).expect(409);
+
+    await request(http()).get('/api/renovacoes').set('Authorization', parent).expect(403);
+    const list = await request(http()).get('/api/renovacoes').set('Authorization', bearer(tokens.secretaria)).expect(200);
+    const entry = list.body.find((item: { id: string }) => item.id === renewalId);
+    expect(entry.comprovanteUrl).toContain('storage.invalid');
+    expect(entry.documentos.every((doc: { url: string | null }) => Boolean(doc.url))).toBe(true);
+
+    await request(http()).patch(`/api/renovacoes/${renewalId}`).set('Authorization', parent).send({ status: 'APPROVED' }).expect(403);
+    await request(http()).patch(`/api/renovacoes/${renewalId}`).set('Authorization', admin).send({ status: 'REJECTED' }).expect(400);
+    await request(http()).patch(`/api/renovacoes/${renewalId}`).set('Authorization', admin).send({ status: 'APPROVED' }).expect(200);
+    await request(http()).patch(`/api/renovacoes/${renewalId}`).set('Authorization', admin).send({ status: 'APPROVED' }).expect(409);
+
+    const after = await request(http()).get('/api/renovacoes/me').set('Authorization', parent).expect(200);
+    expect(after.body.renovacoes.find((item: { id: string }) => item.id === renewalId).status).toBe('APPROVED');
+    expect(after.body.catequizandos.find((item: { id: string }) => item.id === childId).documentosFaltantes).toEqual([]);
+  });
+
+  it('permite reenviar a rematrícula recusada e preserva o histórico da decisão', async () => {
+    const responsavel = await prisma.responsavel.findFirstOrThrow({ where: { usuario: { email: parentEmail } } });
+    const second = await prisma.catequizando.create({
+      data: { nome: 'Segundo E2E', dataNascimento: new Date('2016-01-01'), responsavelId: responsavel.id },
+    });
+    secondChildId = second.id.toString();
+
+    const first = await renewalRequest(tokens.parent, secondChildId, true).expect(201);
+    await request(http())
+      .patch(`/api/renovacoes/${first.body.id}`)
+      .set('Authorization', bearer(tokens.coordenador))
       .send({ status: 'REJECTED', observacoes: 'Comprovante ilegível' })
       .expect(200);
-    const mine = await request(app.getHttpServer())
-      .get('/api/renovacoes/me')
-      .set('Authorization', `Bearer ${parentToken}`)
-      .expect(200);
-    expect(mine.body.renovacoes.find((item: { id: string }) => item.id === result.body.id).observacoes).toBe(
-      'Comprovante ilegível',
+
+    const mine = await request(http()).get('/api/renovacoes/me').set('Authorization', bearer(tokens.parent)).expect(200);
+    const renewal = mine.body.renovacoes.find((item: { id: string }) => item.id === first.body.id);
+    expect(renewal.status).toBe('REJECTED');
+    expect(renewal.mensagens).toEqual(
+      expect.arrayContaining([expect.objectContaining({ tipo: 'DECISAO', texto: 'Comprovante ilegível' })]),
     );
-    expect(mine.body.catequizandos.find((item: { id: string }) => item.id === child.id).documentosFaltantes).toEqual(
-      [],
-    );
-    const retry = await send().expect(201);
-    expect(retry.body.id).toBe(result.body.id);
-    expect(retry.body.status).toBe('PENDING');
+
+    const retry = await renewalRequest(tokens.parent, secondChildId, true).expect(201);
+    expect(retry.body).toMatchObject({ id: first.body.id, status: 'PENDING' });
+    expect(await prisma.renovacao.count({ where: { catequizandoId: second.id } })).toBe(1);
   });
 });

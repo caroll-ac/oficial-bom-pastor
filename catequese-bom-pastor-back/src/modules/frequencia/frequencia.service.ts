@@ -1,7 +1,24 @@
-import { Injectable, BadRequestException, ForbiddenException, NotFoundException } from '@nestjs/common';
+import {
+  Injectable,
+  BadRequestException,
+  ConflictException,
+  ForbiddenException,
+  NotFoundException,
+} from '@nestjs/common';
+import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../common/prisma/prisma.service';
 import { RegistrarFrequenciaDto, AtualizarFrequenciaDto, StatusFrequencia } from './dto/frequencia.dto';
 import { USER_ROLES, UserRole } from '../../common/constants/user-roles';
+import { parseId } from '../../common/utils/parse-id';
+import { PREFIXO_CANCELADO, estaCancelado, resumoChamada } from './chamada';
+
+const toId = parseId;
+
+function toPage(limit: unknown, offset: unknown) {
+  const take = Math.min(Math.max(Math.trunc(Number(limit)) || 20, 1), 100);
+  const skip = Math.max(Math.trunc(Number(offset)) || 0, 0);
+  return { take, skip };
+}
 
 @Injectable()
 export class FrequenciaService {
@@ -10,7 +27,7 @@ export class FrequenciaService {
   async listarEncontros(usuarioId: string, turmaId?: string, limit: number = 20, offset: number = 0) {
     // Obter turmas do catequista
     const turmasCatequista = await this.prisma.turmaCatequista.findMany({
-      where: { catequistaId: BigInt(usuarioId) },
+      where: { catequista: { usuarioId: BigInt(usuarioId) } },
       select: { turmaId: true },
     });
 
@@ -19,7 +36,8 @@ export class FrequenciaService {
     }
 
     const turmaIds = turmasCatequista.map((t) => t.turmaId);
-    const filtroTurma = turmaId ? BigInt(turmaId) : undefined;
+    const filtroTurma = turmaId ? toId(turmaId) : undefined;
+    const { take, skip } = toPage(limit, offset);
 
     // Validar se turma filtrada pertence ao catequista
     if (filtroTurma && !turmaIds.includes(filtroTurma)) {
@@ -34,111 +52,114 @@ export class FrequenciaService {
       this.prisma.encontroCatequetico.findMany({
         where,
         include: {
-          turma: { select: { id: true, nome: true } },
-          conteudo: { select: { id: true, titulo: true } },
-          frequencias: {
+          turma: {
             select: {
               id: true,
-              status: true,
-              catequizandoId: true,
-              catequizando: { select: { id: true, nome: true } },
+              nome: true,
+              catequizandos: { select: { id: true, nome: true }, orderBy: { nome: 'asc' } },
             },
           },
-          _count: { select: { frequencias: true } },
+          conteudo: { select: { id: true, titulo: true } },
+          frequencias: { select: { id: true, status: true, catequizandoId: true } },
         },
         orderBy: { data: 'desc' },
-        take: limit,
-        skip: offset,
+        take,
+        skip,
       }),
       this.prisma.encontroCatequetico.count({ where }),
     ]);
 
     return {
       total,
-      encontros: encontros.map((enc) => ({
-        id: enc.id.toString(),
-        turmaId: enc.turmaId.toString(),
-        data: enc.data,
-        tema: enc.tema,
-        turma: enc.turma,
-        conteudo: enc.conteudo,
-        catequizandos: enc.frequencias.map((f) => ({
-          id: f.catequizandoId.toString(),
-          nome: f.catequizando.nome,
-          presenca: f.status,
-        })),
-        totalCatequizandos: enc._count.frequencias,
-      })),
+      encontros: encontros.map((enc) => {
+        // Sem registro = chamada pendente para o catequizando (presenca null); AUSENTE é falta registrada.
+        const registros = new Map(enc.frequencias.map((f) => [f.catequizandoId.toString(), f.status]));
+        const catequizandos = enc.turma.catequizandos.map((c) => ({
+          id: c.id.toString(),
+          nome: c.nome,
+          presenca: registros.get(c.id.toString()) ?? null,
+        }));
+        const registrados = catequizandos.filter((c) => c.presenca !== null).length;
+        return {
+          id: enc.id.toString(),
+          turmaId: enc.turmaId.toString(),
+          data: enc.data,
+          tema: enc.tema,
+          turma: { id: enc.turma.id, nome: enc.turma.nome },
+          conteudo: enc.conteudo,
+          catequizandos,
+          totalCatequizandos: catequizandos.length,
+          chamada: resumoChamada(registrados, catequizandos.length),
+        };
+      }),
     };
   }
 
   async registrarFrequencia(usuarioId: string, dto: RegistrarFrequenciaDto) {
-    const encontroId = BigInt(dto.encontroId);
-
-    // Verificar se catequista tem acesso ao encontro
-    const encontro = await this.prisma.encontroCatequetico.findFirst({
-      where: {
-        id: encontroId,
-        turma: {
-          catequistas: {
-            some: { catequistaId: BigInt(usuarioId) },
-          },
-        },
-      },
-      include: { turma: { select: { id: true } } },
-    });
-
-    if (!encontro) {
-      throw new ForbiddenException('Sem acesso a este encontro');
+    const encontroId = toId(dto.encontroId);
+    const usuario = toId(usuarioId);
+    if (!Array.isArray(dto.presencas) || dto.presencas.length === 0) {
+      throw new BadRequestException('Informe ao menos uma presença.');
     }
-
-    // Validar catequizandos
-    const catequizandoIds = dto.presencas.map((p) => BigInt(p.catequizandoId));
-    const catequizandosValidos = await this.prisma.catequizando.findMany({
-      where: {
-        id: { in: catequizandoIds },
-        turmaId: encontro.turma.id,
-      },
-      select: { id: true },
-    });
-
-    if (catequizandosValidos.length !== catequizandoIds.length) {
-      throw new BadRequestException('Alguns catequizandos não pertencem a esta turma');
-    }
-
-    // Validar duplicatas
-    const catequizandosUnicos = new Set(dto.presencas.map((p) => p.catequizandoId));
-    if (catequizandosUnicos.size !== dto.presencas.length) {
+    const presencas = dto.presencas.map((p) => ({ catequizandoId: toId(p.catequizandoId), status: p.status }));
+    if (new Set(presencas.map((p) => p.catequizandoId.toString())).size !== presencas.length) {
       throw new BadRequestException('Existem registros duplicados');
     }
+    const ids = presencas.map((p) => p.catequizandoId);
 
-    // Registrar frequências
-    const registradas = await this.prisma.$transaction(
-      dto.presencas.map((presenca) =>
-        this.prisma.frequencia.upsert({
-          where: {
-            catequizandoId_encontroId: {
-              catequizandoId: BigInt(presenca.catequizandoId),
-              encontroId,
-            },
+    for (let tentativa = 1; ; tentativa++) {
+      try {
+        return await this.prisma.$transaction(
+          async (tx) => {
+            const encontro = await tx.encontroCatequetico.findFirst({
+              where: { id: encontroId, turma: { catequistas: { some: { catequista: { usuarioId: usuario } } } } },
+              select: { turmaId: true, observacoes: true },
+            });
+            if (!encontro) {
+              throw new ForbiddenException('Sem acesso a este encontro');
+            }
+            if (estaCancelado(encontro.observacoes)) {
+              throw new BadRequestException('Encontro cancelado: não é possível registrar frequência');
+            }
+            const validos = await tx.catequizando.count({ where: { id: { in: ids }, turmaId: encontro.turmaId } });
+            if (validos !== ids.length) {
+              throw new BadRequestException('Alguns catequizandos não pertencem a esta turma');
+            }
+            const agora = new Date();
+            for (const presenca of presencas) {
+              await tx.frequencia.upsert({
+                where: { catequizandoId_encontroId: { catequizandoId: presenca.catequizandoId, encontroId } },
+                create: {
+                  catequizandoId: presenca.catequizandoId,
+                  encontroId,
+                  status: presenca.status,
+                  dataRegistro: agora,
+                },
+                update: { status: presenca.status, dataRegistro: agora },
+              });
+            }
+            const [registrados, esperados] = await Promise.all([
+              tx.frequencia.count({ where: { encontroId, catequizando: { turmaId: encontro.turmaId } } }),
+              tx.catequizando.count({ where: { turmaId: encontro.turmaId } }),
+            ]);
+            return {
+              encontroId: dto.encontroId,
+              registradas: presencas.length,
+              chamada: resumoChamada(registrados, esperados),
+              mensagem: 'Frequência registrada com sucesso',
+            };
           },
-          create: {
-            catequizandoId: BigInt(presenca.catequizandoId),
-            encontroId,
-            status: presenca.status,
-          },
-          update: {
-            status: presenca.status,
-          },
-        }),
-      ),
-    );
-
-    return {
-      encontroId: dto.encontroId,
-      registradas: registradas.length,
-      mensagem: 'Frequência registrada com sucesso',
-    };
+          { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
+        );
+      } catch (error) {
+        // P2034: conflito de serialização; P2002: registro criado ao mesmo tempo por outra chamada.
+        const codigo = (error as { code?: string } | null)?.code;
+        if (codigo !== 'P2034' && codigo !== 'P2002') throw error;
+        if (tentativa >= 3) {
+          throw new ConflictException('Outro registro simultâneo alterou esta chamada. Tente novamente.');
+        }
+      }
+    }
   }
 
   async listarFrequenciaTurma(turmaId: string, userRole: UserRole, limit: number = 20, offset: number = 0) {
@@ -146,11 +167,12 @@ export class FrequenciaService {
       throw new ForbiddenException('Sem permissão para visualizar frequência');
     }
 
-    const id = BigInt(turmaId);
+    const id = toId(turmaId);
+    const { take, skip } = toPage(limit, offset);
     const encontros = await this.prisma.encontroCatequetico.findMany({
       where: { turmaId: id },
       include: {
-        turma: { select: { id: true, nome: true } },
+        turma: { select: { id: true, nome: true, _count: { select: { catequizandos: true } } } },
         frequencias: {
           include: {
             catequizando: { select: { id: true, nome: true } },
@@ -158,8 +180,8 @@ export class FrequenciaService {
         },
       },
       orderBy: { data: 'desc' },
-      take: limit,
-      skip: offset,
+      take,
+      skip,
     });
 
     const total = await this.prisma.encontroCatequetico.count({ where: { turmaId: id } });
@@ -182,8 +204,150 @@ export class FrequenciaService {
           ausentes,
           justificados,
           percentual,
+          chamada: resumoChamada(total, enc.turma?._count?.catequizandos ?? total),
         };
       }),
+    };
+  }
+
+  private exigirCoordenacao(userRole: UserRole) {
+    if (userRole !== USER_ROLES.COORDENADOR && userRole !== USER_ROLES.ADMINISTRADOR) {
+      throw new ForbiddenException('Sem permissão para visualizar frequência da turma');
+    }
+  }
+
+  /** Registros individuais de frequência da turma (uma linha por catequizando/encontro), para análise da coordenação. */
+  async listarRegistrosTurma(turmaId: string, userRole: UserRole, limit: number = 50, offset: number = 0) {
+    this.exigirCoordenacao(userRole);
+    const id = toId(turmaId);
+    const { take, skip } = toPage(limit, offset);
+    const where = { encontro: { turmaId: id } };
+
+    const [registros, total] = await Promise.all([
+      this.prisma.frequencia.findMany({
+        where,
+        include: {
+          catequizando: { select: { id: true, nome: true } },
+          encontro: { select: { id: true, data: true, tema: true } },
+        },
+        orderBy: [{ encontro: { data: 'desc' } }, { id: 'asc' }],
+        take,
+        skip,
+      }),
+      this.prisma.frequencia.count({ where }),
+    ]);
+
+    return {
+      total,
+      frequencias: registros.map((f) => ({
+        id: f.id.toString(),
+        catequizandoId: f.catequizandoId.toString(),
+        catequizandoNome: f.catequizando.nome,
+        encontroId: f.encontroId.toString(),
+        encontroData: f.encontro.data,
+        tema: f.encontro.tema,
+        status: f.status,
+        dataRegistro: f.dataRegistro,
+      })),
+    };
+  }
+
+  /** Estatísticas consolidadas de frequência da turma. Encontros cancelados não entram nas contagens de chamada. */
+  async estatisticasTurma(turmaId: string, userRole: UserRole) {
+    this.exigirCoordenacao(userRole);
+    const id = toId(turmaId);
+
+    const turma = await this.prisma.turma.findUnique({
+      where: { id },
+      select: { id: true, nome: true, _count: { select: { catequizandos: true } } },
+    });
+    if (!turma) {
+      throw new NotFoundException('Turma não encontrada');
+    }
+
+    // observacoes é opcional: NOT LIKE descartaria as linhas NULL, por isso o OR explícito.
+    const naoCancelados = {
+      turmaId: id,
+      OR: [{ observacoes: null }, { NOT: { observacoes: { startsWith: PREFIXO_CANCELADO } } }],
+    };
+
+    const [encontros, porStatus, porCatequizando] = await Promise.all([
+      this.prisma.encontroCatequetico.findMany({
+        where: { turmaId: id },
+        select: { id: true, observacoes: true, _count: { select: { frequencias: true } } },
+      }),
+      this.prisma.frequencia.groupBy({
+        by: ['status'],
+        where: { encontro: naoCancelados },
+        _count: { _all: true },
+      }),
+      this.prisma.frequencia.groupBy({
+        by: ['catequizandoId', 'status'],
+        where: { encontro: naoCancelados },
+        _count: { _all: true },
+      }),
+    ]);
+
+    const esperados = turma._count.catequizandos;
+    const ativos = encontros.filter((e) => !estaCancelado(e.observacoes));
+    const chamadas = { pendentes: 0, parciais: 0, concluidas: 0 };
+    for (const e of ativos) {
+      const situacao = resumoChamada(e._count.frequencias, esperados).situacao;
+      if (situacao === 'PENDENTE') chamadas.pendentes++;
+      else if (situacao === 'PARCIAL') chamadas.parciais++;
+      else chamadas.concluidas++;
+    }
+
+    const contar = (status: string) => porStatus.find((g) => g.status === status)?._count._all ?? 0;
+    const presentes = contar(StatusFrequencia.PRESENTE);
+    const ausentes = contar(StatusFrequencia.AUSENTE);
+    const justificados = contar(StatusFrequencia.JUSTIFICADO);
+    const totalRegistros = presentes + ausentes + justificados;
+    const percentual = (parte: number, todo: number) => (todo > 0 ? Math.round((parte / todo) * 100) : 0);
+
+    const acumulado = new Map<string, { presentes: number; ausentes: number; justificados: number }>();
+    for (const g of porCatequizando) {
+      const chave = g.catequizandoId.toString();
+      const atual = acumulado.get(chave) ?? { presentes: 0, ausentes: 0, justificados: 0 };
+      if (g.status === StatusFrequencia.PRESENTE) atual.presentes += g._count._all;
+      else if (g.status === StatusFrequencia.AUSENTE) atual.ausentes += g._count._all;
+      else atual.justificados += g._count._all;
+      acumulado.set(chave, atual);
+    }
+    const nomes = acumulado.size
+      ? await this.prisma.catequizando.findMany({
+          where: { id: { in: [...acumulado.keys()].map((k) => BigInt(k)) } },
+          select: { id: true, nome: true },
+        })
+      : [];
+    const nomePorId = new Map<string, string>(
+      nomes.map((c: { id: bigint; nome: string }) => [c.id.toString(), c.nome]),
+    );
+
+    return {
+      turma: { id: turma.id.toString(), nome: turma.nome, totalCatequizandos: esperados },
+      totalEncontros: ativos.length,
+      encontrosCancelados: encontros.length - ativos.length,
+      chamadas,
+      totalRegistros,
+      presentes,
+      ausentes,
+      justificados,
+      percentualPresenca: percentual(presentes, totalRegistros),
+      percentualFaltas: percentual(ausentes, totalRegistros),
+      percentualJustificados: percentual(justificados, totalRegistros),
+      porCatequizando: [...acumulado.entries()]
+        .map(([catequizandoId, c]) => {
+          const total = c.presentes + c.ausentes + c.justificados;
+          return {
+            catequizandoId,
+            nome: nomePorId.get(catequizandoId) ?? '',
+            ...c,
+            total,
+            percentualPresenca: percentual(c.presentes, total),
+          };
+        })
+        .sort((a, b) => String(a.nome).localeCompare(String(b.nome), 'pt-BR')),
     };
   }
 
@@ -195,16 +359,18 @@ export class FrequenciaService {
     limit: number = 20,
     offset: number = 0,
   ) {
-    const id = BigInt(catequizandoId);
+    const id = toId(catequizandoId);
+    const { take, skip } = toPage(limit, offset);
 
     // Validar permissão
     if (userRole === USER_ROLES.RESPONSAVEL) {
-      const catequizando = await this.prisma.catequizando.findUnique({
-        where: { id },
-        select: { responsavelId: true },
+      // responsavelId guarda o id do Responsável, não o do usuário: a checagem é pelo usuário dono do cadastro.
+      const filho = await this.prisma.catequizando.findFirst({
+        where: { id, responsavel: { usuarioId: BigInt(usuarioId) } },
+        select: { id: true },
       });
 
-      if (!catequizando || catequizando.responsavelId !== BigInt(usuarioId)) {
+      if (!filho) {
         throw new ForbiddenException('Sem acesso a este catequizando');
       }
     } else if (userRole === USER_ROLES.SECRETARIA) {
@@ -225,7 +391,7 @@ export class FrequenciaService {
     };
 
     if (turmaId) {
-      where.encontro = { turmaId: BigInt(turmaId) };
+      where.encontro = { turmaId: toId(turmaId) };
     } else if (catequizando.turmaId) {
       where.encontro = { turmaId: catequizando.turmaId };
     }
@@ -234,12 +400,12 @@ export class FrequenciaService {
       this.prisma.frequencia.findMany({
         where,
         include: {
-          encontro: { select: { id: true, data: true, tema: true } },
-          justificativas: { select: { id: true, status: true } },
+          encontro: { select: { id: true, data: true, tema: true, turma: { select: { id: true, nome: true } } } },
+          justificativas: { select: { id: true, status: true, motivo: true } },
         },
         orderBy: { encontro: { data: 'desc' } },
-        take: limit,
-        skip: offset,
+        take,
+        skip,
       }),
       this.prisma.frequencia.count({ where }),
     ]);
@@ -265,6 +431,7 @@ export class FrequenciaService {
         id: f.id.toString(),
         data: f.encontro.data,
         tema: f.encontro.tema,
+        turma: f.encontro.turma ? { id: f.encontro.turma.id.toString(), nome: f.encontro.turma.nome } : null,
         status: f.status,
         justificativa: f.justificativas.length > 0 ? f.justificativas[0] : null,
       })),
@@ -272,12 +439,16 @@ export class FrequenciaService {
   }
 
   async atualizarFrequencia(frequenciaId: string, userRole: UserRole, usuarioId: string, dto: AtualizarFrequenciaDto) {
-    const id = BigInt(frequenciaId);
+    const id = toId(frequenciaId);
 
     const frequencia = await this.prisma.frequencia.findUnique({
       where: { id },
       include: {
-        encontro: { include: { turma: { include: { catequistas: true } } } },
+        encontro: {
+          include: {
+            turma: { include: { catequistas: { include: { catequista: { select: { usuarioId: true } } } } } },
+          },
+        },
       },
     });
 
@@ -290,7 +461,7 @@ export class FrequenciaService {
       userRole === USER_ROLES.ADMINISTRADOR ||
       userRole === USER_ROLES.COORDENADOR ||
       (userRole === USER_ROLES.CATEQUISTA &&
-        frequencia.encontro.turma.catequistas.some((c) => c.catequistaId === BigInt(usuarioId)));
+        frequencia.encontro.turma.catequistas.some((c) => c.catequista.usuarioId === BigInt(usuarioId)));
 
     if (!temAcesso) {
       throw new ForbiddenException('Sem permissão para atualizar frequência');
@@ -298,7 +469,7 @@ export class FrequenciaService {
 
     const atualizada = await this.prisma.frequencia.update({
       where: { id },
-      data: { status: dto.status },
+      data: { status: dto.status, dataRegistro: new Date() },
       include: { justificativas: true },
     });
 

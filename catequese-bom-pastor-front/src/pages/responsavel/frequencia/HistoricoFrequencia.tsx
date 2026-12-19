@@ -1,3 +1,4 @@
+import { fetchWithAuth } from '@/lib/api';
 import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -52,10 +53,7 @@ export function HistoricoFrequenciaPage() {
   const carregarCatequizandos = async () => {
     try {
       setCatequizandosLoading(true);
-      const response = await fetch('/api/catequizandos/meus', {
-        headers: {
-          Authorization: `Bearer ${localStorage.getItem('token')}`,
-        },
+      const response = await fetchWithAuth('/api/catequizandos/meus', {
       });
 
       if (!response.ok) throw new Error('Erro ao carregar catequizandos');
