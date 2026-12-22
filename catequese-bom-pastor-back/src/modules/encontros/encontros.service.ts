@@ -4,13 +4,15 @@ import { CriarEncontroDto, AtualizarEncontroDto, CancelarEncontroDto } from './d
 import { USER_ROLES, UserRole } from '../../common/constants/user-roles';
 import { normalizarPaginacao } from '../../common/utils/paginacao';
 import { parseId } from '../../common/utils/parse-id';
-import { PREFIXO_CANCELADO, estaCancelado, resumoChamada } from '../frequencia/chamada';
+import { filtroConteudoAcessivel } from '../conteudos/acesso-conteudo';
+import { ENCONTRO_NAO_CANCELADO, PREFIXO_CANCELADO, estaCancelado, resumoChamada } from '../frequencia/chamada';
 
 export const ERRO_TURMA_SEM_ACESSO = 'Sem acesso a esta turma';
 export const ERRO_CONTEUDO_NAO_LIBERADO = 'Conteúdo não liberado para este catequista';
+export const ERRO_CONTEUDO_INCOMPATIVEL = 'Conteúdo não compatível com a etapa desta turma';
 
 const TURMA_COM_TOTAL = {
-  select: { id: true, nome: true, _count: { select: { catequizandos: true } } },
+  select: { id: true, nome: true, local: true, _count: { select: { catequizandos: true } } },
 } as const;
 
 /** Separa a contagem de catequizandos (usada só para a situação da chamada) do objeto turma devolvido à API. */
@@ -18,6 +20,13 @@ function separarTurma(turma: any) {
   if (!turma) return { turma, esperados: 0 };
   const { _count: contagem, ...dados } = turma;
   return { turma: dados, esperados: Number(contagem?.catequizandos ?? 0) };
+}
+
+/** O responsável só enxerga registros de frequência dos próprios filhos, nunca os de outras famílias. */
+function filtroFrequenciasDoResponsavel(role: UserRole, usuarioId: string) {
+  return role === USER_ROLES.RESPONSAVEL
+    ? { catequizando: { responsavel: { usuarioId: parseId(usuarioId) } } }
+    : undefined;
 }
 
 @Injectable()
@@ -92,17 +101,20 @@ export class EncontrosService {
             select: {
               id: true,
               nome: true,
+              // O local do encontro é o local cadastrado na turma (o schema não tem local por encontro)
+              local: true,
               etapa: { select: { id: true, nome: true } },
               _count: { select: { catequizandos: true } },
             },
           },
           conteudo: { select: { id: true, titulo: true } },
           frequencias: {
+            // Filtro no banco: o responsável nunca recebe registros (nem nomes) de outras famílias.
+            ...(role === USER_ROLES.RESPONSAVEL && { where: filtroFrequenciasDoResponsavel(role, usuarioId) }),
             select: {
               id: true,
               status: true,
               catequizandoId: true,
-              catequizando: { select: { id: true, nome: true } },
             },
           },
           _count: { select: { frequencias: true } },
@@ -143,12 +155,12 @@ export class EncontrosService {
   /** Conteúdos que o perfil pode usar ao criar encontro: catequista só os liberados a ele; gestão, todos. */
   async listarConteudos(usuarioId: string, role: UserRole) {
     if (role === USER_ROLES.CATEQUISTA) {
-      const liberacoes = await this.prisma.disponibilizacaoConteudo.findMany({
-        where: { ativo: true, catequista: { usuarioId: parseId(usuarioId) } },
-        select: { conteudo: { select: { id: true, titulo: true } } },
-        orderBy: { conteudo: { titulo: 'asc' } },
+      const acessiveis = await this.prisma.conteudoCatequetico.findMany({
+        where: filtroConteudoAcessivel(parseId(usuarioId)),
+        select: { id: true, titulo: true },
+        orderBy: { titulo: 'asc' },
       });
-      return liberacoes.map(({ conteudo }) => ({ id: conteudo.id.toString(), titulo: conteudo.titulo }));
+      return acessiveis.map((conteudo) => ({ id: conteudo.id.toString(), titulo: conteudo.titulo }));
     }
     if (role === USER_ROLES.COORDENADOR || role === USER_ROLES.ADMINISTRADOR) {
       const conteudos = await this.prisma.conteudoCatequetico.findMany({
@@ -170,6 +182,7 @@ export class EncontrosService {
           select: {
             id: true,
             nome: true,
+            local: true,
             etapa: { select: { id: true, nome: true } },
             catequistas: { select: { catequista: { select: { usuarioId: true } } } },
             _count: { select: { catequizandos: true } },
@@ -178,9 +191,7 @@ export class EncontrosService {
         conteudo: { select: { id: true, titulo: true } },
         frequencias: {
           // O responsável só enxerga a frequência dos próprios filhos, nunca a de outras famílias.
-          ...(role === USER_ROLES.RESPONSAVEL && {
-            where: { catequizando: { responsavel: { usuarioId: parseId(usuarioId) } } },
-          }),
+          ...(role === USER_ROLES.RESPONSAVEL && { where: filtroFrequenciasDoResponsavel(role, usuarioId) }),
           include: {
             catequizando: { select: { id: true, nome: true } },
           },
@@ -263,12 +274,17 @@ export class EncontrosService {
         throw new ForbiddenException(ERRO_TURMA_SEM_ACESSO);
       }
       conteudoId = exigirConteudo();
-      const liberado = await this.prisma.disponibilizacaoConteudo.findFirst({
-        where: { conteudoId, ativo: true, catequista: { usuarioId: usuario } },
+      // Liberação individual ativa, ou acesso automático pela etapa DESTA turma (sem restrição individual).
+      const compativel = await this.prisma.conteudoCatequetico.findFirst({
+        where: { id: conteudoId, ...filtroConteudoAcessivel(usuario, turmaId) },
         select: { id: true },
       });
-      if (!liberado) {
-        throw new ForbiddenException(ERRO_CONTEUDO_NAO_LIBERADO);
+      if (!compativel) {
+        const acessivel = await this.prisma.conteudoCatequetico.findFirst({
+          where: { id: conteudoId, ...filtroConteudoAcessivel(usuario) },
+          select: { id: true },
+        });
+        throw new ForbiddenException(acessivel ? ERRO_CONTEUDO_INCOMPATIVEL : ERRO_CONTEUDO_NAO_LIBERADO);
       }
     } else {
       conteudoId = exigirConteudo();
@@ -464,8 +480,9 @@ export class EncontrosService {
           data: { gte: dataUmMesAtras },
         },
       }),
+      // Encontros cancelados não entram na participação; o responsável vê só a participação dos próprios filhos.
       this.prisma.frequencia.findMany({
-        where: { encontro: where },
+        where: { encontro: { AND: [where, ENCONTRO_NAO_CANCELADO] }, ...filtroFrequenciasDoResponsavel(role, usuarioId) },
         select: { status: true },
       }),
     ]);

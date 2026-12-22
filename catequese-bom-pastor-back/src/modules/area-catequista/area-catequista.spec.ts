@@ -22,20 +22,22 @@ import {
 } from './area-catequista.controller';
 import { EncontrosService } from '../encontros/encontros.service';
 import { FrequenciaService } from '../frequencia/frequencia.service';
+import { filtroConteudoAcessivel } from '../conteudos/acesso-conteudo';
 import { AreaCatequistaService } from './area-catequista.service';
 
 describe('Área do catequista', () => {
   const prisma = {
     turma: { findMany: jest.fn(), findFirst: jest.fn(), findUnique: jest.fn(), create: jest.fn() },
-    turmaCatequista: { upsert: jest.fn() },
-    etapaCatequetica: { findFirst: jest.fn() },
+    turmaCatequista: { upsert: jest.fn(), findMany: jest.fn() },
+    etapaCatequetica: { findFirst: jest.fn(), count: jest.fn() },
     catequizando: { count: jest.fn(), updateMany: jest.fn() },
     catequista: { findMany: jest.fn(), findFirst: jest.fn() },
     evento: { findMany: jest.fn(), create: jest.fn(), updateMany: jest.fn() },
     encontroCatequetico: { findMany: jest.fn(), findFirst: jest.fn(), create: jest.fn() },
     frequencia: { upsert: jest.fn(), count: jest.fn() },
-    disponibilizacaoConteudo: { findMany: jest.fn(), findFirst: jest.fn(), create: jest.fn() },
-    conteudoCatequetico: { findMany: jest.fn(), findUnique: jest.fn(), create: jest.fn() },
+    disponibilizacaoConteudo: { findMany: jest.fn(), findFirst: jest.fn(), create: jest.fn(), updateMany: jest.fn() },
+    conteudoCatequetico: { findMany: jest.fn(), findUnique: jest.fn(), findFirst: jest.fn(), create: jest.fn() },
+    etapaConteudo: { deleteMany: jest.fn(), createMany: jest.fn() },
     materialApoio: { findFirst: jest.fn(), create: jest.fn() },
     $transaction: jest.fn(),
   };
@@ -97,8 +99,9 @@ describe('Área do catequista', () => {
   it('cria encontro apenas com turma vinculada e conteúdo liberado, delegando ao serviço central', async () => {
     const dto = { turmaId: '4', conteudoId: '8', data: '2026-12-01T10:00:00Z' };
     prisma.turma.findFirst.mockResolvedValue({ id: 4n });
-    prisma.disponibilizacaoConteudo.findFirst.mockResolvedValueOnce(null).mockResolvedValueOnce({ id: 9n });
+    prisma.conteudoCatequetico.findFirst.mockResolvedValue(null);
     await expect(service.criarEncontro('1', dto)).rejects.toThrow(new NotFoundException('Conteúdo não liberado.'));
+    prisma.conteudoCatequetico.findFirst.mockResolvedValue({ id: 8n });
     expect(prisma.encontroCatequetico.create).not.toHaveBeenCalled();
     prisma.encontroCatequetico.create.mockResolvedValue({
       id: 10n,
@@ -111,8 +114,8 @@ describe('Área do catequista', () => {
       conteudo: { id: 8n, titulo: 'C' },
     });
     await expect(service.criarEncontro('1', dto)).resolves.toEqual({ id: '10' });
-    expect(prisma.disponibilizacaoConteudo.findFirst).toHaveBeenCalledWith({
-      where: { conteudoId: 8n, ativo: true, catequista: { usuarioId: 1n } },
+    expect(prisma.conteudoCatequetico.findFirst).toHaveBeenLastCalledWith({
+      where: { id: 8n, ...filtroConteudoAcessivel(1n, 4n) },
       select: { id: true },
     });
     // A chamada nasce pendente: nenhuma frequência é criada junto com o encontro.
@@ -160,12 +163,10 @@ describe('Área do catequista', () => {
   });
 
   it('restringe materiais liberados e o link temporário ao destinatário', async () => {
-    prisma.disponibilizacaoConteudo.findMany.mockResolvedValue([]);
+    prisma.conteudoCatequetico.findMany.mockResolvedValue([]);
     await service.materiais('1');
-    expect(prisma.disponibilizacaoConteudo.findMany).toHaveBeenCalledWith(
-      expect.objectContaining({
-        where: { ativo: true, catequista: { usuarioId: 1n } },
-      }),
+    expect(prisma.conteudoCatequetico.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({ where: filtroConteudoAcessivel(1n) }),
     );
     prisma.materialApoio.findFirst
       .mockResolvedValueOnce(null)
@@ -175,7 +176,7 @@ describe('Área do catequista', () => {
     storage.getPrivateFileUrl.mockResolvedValue('signed-url');
     await expect(service.arquivo('1', '2')).resolves.toEqual({ url: 'signed-url' });
     expect(prisma.materialApoio.findFirst).toHaveBeenCalledWith({
-      where: { id: 2n, conteudo: { disponibilizacoes: { some: { ativo: true, catequista: { usuarioId: 1n } } } } },
+      where: { id: 2n, conteudo: filtroConteudoAcessivel(1n) },
       select: { arquivo: true },
     });
   });
@@ -190,6 +191,91 @@ describe('Área do catequista', () => {
     expect(prisma.disponibilizacaoConteudo.create).toHaveBeenCalledWith({
       data: { conteudoId: 8n, catequistaId: 2n, usuarioLiberadorId: 3n, ativo: true },
     });
+  });
+
+  it('revoga a liberação individual preservando o histórico, sem duplicar efeitos e permitindo liberar de novo', async () => {
+    prisma.conteudoCatequetico.findUnique.mockResolvedValue({ id: 8n });
+    prisma.catequista.findFirst.mockResolvedValue({ id: 2n });
+    prisma.disponibilizacaoConteudo.updateMany.mockResolvedValueOnce({ count: 1 }).mockResolvedValueOnce({ count: 0 });
+    prisma.disponibilizacaoConteudo.findFirst.mockResolvedValue({ id: 1n }); // registro inativo já existe
+    await expect(service.revogarConteudo('3', '8', '2')).resolves.toEqual({ revogado: true, alteradas: 1, restringido: false });
+    expect(prisma.disponibilizacaoConteudo.updateMany).toHaveBeenCalledWith({
+      where: { conteudoId: 8n, catequistaId: 2n, ativo: true },
+      data: { ativo: false },
+    });
+    // segunda revogação: nada a alterar, sem novo registro nem erro
+    await expect(service.revogarConteudo('3', '8', '2')).resolves.toEqual({ revogado: true, alteradas: 0, restringido: false });
+    expect(prisma.disponibilizacaoConteudo.create).not.toHaveBeenCalled();
+    // liberar novamente cria nova liberação ativa (a antiga permanece inativa como histórico)
+    prisma.disponibilizacaoConteudo.findFirst.mockResolvedValue(null);
+    await service.liberarConteudo('3', '8', '2');
+    expect(prisma.disponibilizacaoConteudo.create).toHaveBeenCalledWith({
+      data: { conteudoId: 8n, catequistaId: 2n, usuarioLiberadorId: 3n, ativo: true },
+    });
+  });
+
+  it('revogar quem só tem acesso automático por etapa grava restrição explícita; sem acesso automático, não grava nada', async () => {
+    prisma.conteudoCatequetico.findUnique.mockResolvedValue({ id: 8n });
+    prisma.disponibilizacaoConteudo.updateMany.mockResolvedValue({ count: 0 });
+    prisma.disponibilizacaoConteudo.findFirst.mockResolvedValue(null);
+    prisma.conteudoCatequetico.findFirst.mockResolvedValueOnce({ id: 8n }).mockResolvedValueOnce(null);
+    await expect(service.revogarConteudo('3', '8', '2')).resolves.toEqual({ revogado: true, alteradas: 0, restringido: true });
+    expect(prisma.disponibilizacaoConteudo.create).toHaveBeenCalledWith({
+      data: { conteudoId: 8n, catequistaId: 2n, usuarioLiberadorId: 3n, ativo: false, observacao: 'Restrição individual' },
+    });
+    prisma.disponibilizacaoConteudo.create.mockClear();
+    await expect(service.revogarConteudo('3', '8', '5')).resolves.toEqual({ revogado: true, alteradas: 0, restringido: false });
+    expect(prisma.disponibilizacaoConteudo.create).not.toHaveBeenCalled();
+  });
+
+  it('valida identificadores e conteúdo na revogação', async () => {
+    await expect(service.revogarConteudo('3', 'abc', '2')).rejects.toBeInstanceOf(BadRequestException);
+    await expect(service.revogarConteudo('3', '8', '0')).rejects.toBeInstanceOf(BadRequestException);
+    prisma.conteudoCatequetico.findUnique.mockResolvedValue(null);
+    await expect(service.revogarConteudo('3', '8', '2')).rejects.toBeInstanceOf(NotFoundException);
+    expect(prisma.disponibilizacaoConteudo.updateMany).not.toHaveBeenCalled();
+  });
+
+  it('define as etapas do conteúdo sem tocar nas liberações e valida ids, conteúdo e etapas', async () => {
+    prisma.conteudoCatequetico.findUnique.mockResolvedValue({ id: 8n });
+    prisma.etapaCatequetica.count.mockResolvedValue(2);
+    await expect(service.definirEtapasConteudo('8', ['1', '2', '2'])).resolves.toEqual({ etapas: ['1', '2'] });
+    expect(prisma.etapaConteudo.deleteMany).toHaveBeenCalledWith({ where: { conteudoId: 8n } });
+    expect(prisma.etapaConteudo.createMany).toHaveBeenCalledWith({
+      data: [{ conteudoId: 8n, etapaId: 1n }, { conteudoId: 8n, etapaId: 2n }],
+    });
+    expect(prisma.disponibilizacaoConteudo.updateMany).not.toHaveBeenCalled();
+    prisma.etapaCatequetica.count.mockResolvedValue(1);
+    await expect(service.definirEtapasConteudo('8', ['1', '99'])).rejects.toBeInstanceOf(NotFoundException);
+    await expect(service.definirEtapasConteudo('8', ['x'])).rejects.toBeInstanceOf(BadRequestException);
+    prisma.conteudoCatequetico.findUnique.mockResolvedValue(null);
+    await expect(service.definirEtapasConteudo('8', [])).rejects.toBeInstanceOf(NotFoundException);
+  });
+
+  it('lista catequistas com acesso automático por etapa, excluindo bloqueados e quem tem registro individual', async () => {
+    prisma.conteudoCatequetico.findMany.mockResolvedValue([
+      {
+        id: 8n,
+        titulo: 'C',
+        descricao: null,
+        disponibilizacoes: [
+          { ativo: true, catequista: { id: 1n, usuario: { nome: 'Individual' } } },
+          { ativo: false, catequista: { id: 2n, usuario: { nome: 'Bloqueado' } } },
+        ],
+        materiais: [],
+        etapas: [{ etapa: { id: 5n, nome: 'Eucaristia I' } }],
+      },
+    ]);
+    prisma.turmaCatequista.findMany.mockResolvedValue([
+      { turma: { etapaId: 5n }, catequista: { id: 3n, usuario: { nome: 'Automático' } } },
+      { turma: { etapaId: 5n }, catequista: { id: 2n, usuario: { nome: 'Bloqueado' } } },
+      { turma: { etapaId: 5n }, catequista: { id: 1n, usuario: { nome: 'Individual' } } },
+    ]);
+    const [conteudo] = await service.conteudosAdmin();
+    expect(conteudo.liberacoes).toEqual([{ id: '1', nome: 'Individual' }]);
+    expect(conteudo.bloqueados).toEqual([{ id: '2', nome: 'Bloqueado' }]);
+    expect(conteudo.automaticos).toEqual([{ id: '3', nome: 'Automático', etapas: ['Eucaristia I'] }]);
+    expect(conteudo.etapas).toEqual([{ id: '5', nome: 'Eucaristia I' }]);
   });
 
   it('remove arquivo enviado se persistência do material falhar', async () => {
@@ -267,7 +353,12 @@ describe('Guards e validação da área do catequista', () => {
     materiais: jest.fn().mockResolvedValue([]),
     salvarFrequencia: jest.fn().mockResolvedValue({ salvas: 1 }),
     conteudosAdmin: jest.fn().mockResolvedValue([]),
+    revogarConteudo: jest.fn().mockResolvedValue({ revogado: true, alteradas: 1 }),
+    definirEtapasConteudo: jest.fn().mockResolvedValue({ etapas: ['1'] }),
     turmasAdmin: jest.fn().mockResolvedValue([]),
+    criarConteudo: jest.fn().mockResolvedValue({ id: '9' }),
+    liberarConteudo: jest.fn().mockResolvedValue({ liberado: true }),
+    catequistas: jest.fn().mockResolvedValue([]),
   };
   const jwt = new JwtService();
   const token = (perfil: string) =>
@@ -294,7 +385,7 @@ describe('Guards e validação da área do catequista', () => {
     await app.close();
   });
 
-  it('reserva área a catequistas e administração de conteúdo a administradores', async () => {
+  it('reserva a área do catequista e a administração a perfis autorizados', async () => {
     await request(app.getHttpServer()).get('/area-catequista/turmas').expect(401);
     await request(app.getHttpServer())
       .get('/area-catequista/turmas')
@@ -321,6 +412,10 @@ describe('Guards e validação da área do catequista', () => {
       .set('Authorization', token('ADMINISTRADOR'))
       .expect(200);
     await request(app.getHttpServer())
+      .get('/administracao/turmas')
+      .set('Authorization', token('COORDENADOR'))
+      .expect(200);
+    await request(app.getHttpServer())
       .post('/administracao/turmas/4/catequizandos')
       .set('Authorization', token('CATEQUISTA'))
       .send({ catequizandoId: '2' })
@@ -330,6 +425,89 @@ describe('Guards e validação da área do catequista', () => {
       .set('Authorization', token('RESPONSAVEL'))
       .send({ catequistaId: '2' })
       .expect(403);
+  });
+
+  it('administração de conteúdos aceita Administrador e Coordenador; os demais perfis recebem 403', async () => {
+    for (const rota of ['/administracao/conteudos', '/administracao/conteudos/catequistas']) {
+      await request(app.getHttpServer()).get(rota).expect(401);
+      for (const perfil of ['CATEQUISTA', 'RESPONSAVEL', 'SECRETARIA']) {
+        await request(app.getHttpServer()).get(rota).set('Authorization', token(perfil)).expect(403);
+      }
+      await request(app.getHttpServer()).get(rota).set('Authorization', token('ADMINISTRADOR')).expect(200);
+      await request(app.getHttpServer()).get(rota).set('Authorization', token('COORDENADOR')).expect(200);
+    }
+    for (const perfil of ['CATEQUISTA', 'RESPONSAVEL', 'SECRETARIA']) {
+      await request(app.getHttpServer())
+        .post('/administracao/conteudos')
+        .set('Authorization', token(perfil))
+        .send({ titulo: 'Novo' })
+        .expect(403);
+    }
+    expect(service.criarConteudo).not.toHaveBeenCalled();
+    await request(app.getHttpServer())
+      .post('/administracao/conteudos')
+      .set('Authorization', token('COORDENADOR'))
+      .send({ titulo: 'Novo conteúdo' })
+      .expect(201);
+    expect(service.criarConteudo).toHaveBeenCalledTimes(1);
+  });
+
+  it('libera conteúdo para catequista: Coordenador pode; Secretaria, Catequista e Responsável recebem 403', async () => {
+    const url = '/administracao/conteudos/8/liberacoes';
+    for (const perfil of ['CATEQUISTA', 'RESPONSAVEL', 'SECRETARIA']) {
+      await request(app.getHttpServer()).post(url).set('Authorization', token(perfil)).send({ catequistaId: '2' }).expect(403);
+    }
+    expect(service.liberarConteudo).not.toHaveBeenCalled();
+    await request(app.getHttpServer()).post(url).set('Authorization', token('COORDENADOR')).send({ catequistaId: '2' }).expect(201);
+    await request(app.getHttpServer()).post(url).set('Authorization', token('ADMINISTRADOR')).send({ catequistaId: '2' }).expect(201);
+    expect(service.liberarConteudo).toHaveBeenCalledTimes(2);
+  });
+
+  it('revoga (e depois restaura) liberação: Administrador e Coordenador; demais perfis recebem 403', async () => {
+    const url = '/administracao/conteudos/8/liberacoes/2';
+    await request(app.getHttpServer()).delete(url).expect(401);
+    for (const perfil of ['CATEQUISTA', 'RESPONSAVEL', 'SECRETARIA']) {
+      await request(app.getHttpServer()).delete(url).set('Authorization', token(perfil)).expect(403);
+    }
+    expect(service.revogarConteudo).not.toHaveBeenCalled();
+    await request(app.getHttpServer()).delete(url).set('Authorization', token('ADMINISTRADOR')).expect(200);
+    await request(app.getHttpServer()).delete(url).set('Authorization', token('COORDENADOR')).expect(200);
+    expect(service.revogarConteudo).toHaveBeenCalledTimes(2);
+    expect(service.revogarConteudo).toHaveBeenLastCalledWith('1', '8', '2');
+    // restaurar = liberar novamente (reativa o registro individual)
+    await request(app.getHttpServer())
+      .post('/administracao/conteudos/8/liberacoes')
+      .set('Authorization', token('COORDENADOR'))
+      .send({ catequistaId: '2' })
+      .expect(201);
+  });
+
+  it('define etapas do conteúdo (Administrador e Coordenador) e valida o corpo', async () => {
+    const url = '/administracao/conteudos/8/etapas';
+    await request(app.getHttpServer()).put(url).send({ etapaIds: ['1'] }).expect(401);
+    for (const perfil of ['CATEQUISTA', 'SECRETARIA', 'RESPONSAVEL']) {
+      await request(app.getHttpServer()).put(url).set('Authorization', token(perfil)).send({ etapaIds: ['1'] }).expect(403);
+    }
+    await request(app.getHttpServer()).put(url).set('Authorization', token('COORDENADOR')).send({ etapaIds: ['x'] }).expect(400);
+    await request(app.getHttpServer()).put(url).set('Authorization', token('ADMINISTRADOR')).send({ etapaIds: ['1'], extra: 1 }).expect(400);
+    expect(service.definirEtapasConteudo).not.toHaveBeenCalled();
+    await request(app.getHttpServer()).put(url).set('Authorization', token('COORDENADOR')).send({ etapaIds: ['1', '2'] }).expect(200);
+    await request(app.getHttpServer()).put(url).set('Authorization', token('ADMINISTRADOR')).send({ etapaIds: ['1', '2'] }).expect(200);
+    expect(service.definirEtapasConteudo).toHaveBeenCalledWith('8', ['1', '2']);
+  });
+
+  it('envio de material exige Administrador ou Coordenador', async () => {
+    const url = '/administracao/conteudos/8/materiais';
+    for (const perfil of ['CATEQUISTA', 'SECRETARIA', 'RESPONSAVEL']) {
+      await request(app.getHttpServer()).post(url).set('Authorization', token(perfil)).expect(403);
+    }
+  });
+
+  it('não há exclusão de conteúdos ou materiais para nenhum perfil', async () => {
+    for (const perfil of ['ADMINISTRADOR', 'COORDENADOR']) {
+      await request(app.getHttpServer()).delete('/administracao/conteudos/8').set('Authorization', token(perfil)).expect(404);
+      await request(app.getHttpServer()).delete('/administracao/conteudos/8/materiais/3').set('Authorization', token(perfil)).expect(404);
+    }
   });
 
   it('rejeita status de frequência inválidos', async () => {

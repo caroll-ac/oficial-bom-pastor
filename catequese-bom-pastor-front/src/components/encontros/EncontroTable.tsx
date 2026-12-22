@@ -73,7 +73,7 @@ export const EncontroTable = ({
               <TableCell className="text-center">
                 {encontro.totalParticipantes || 0}
               </TableCell>
-              <TableCell>{encontro.local || '-'}</TableCell>
+              <TableCell>{encontro.turma?.local || encontro.local || '-'}</TableCell>
               <TableCell>
                 <div className="flex gap-2">
                   {onView && (

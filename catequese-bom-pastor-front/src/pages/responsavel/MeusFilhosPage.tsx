@@ -4,10 +4,13 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { Button } from '@/components/ui/button';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { Badge } from '@/components/ui/badge';
-import { AlertCircle, ArrowLeft, Loader2, Users } from 'lucide-react';
+import { ArrowLeft, Users } from 'lucide-react';
 import { useAuth } from '@/contexts/AuthContext';
 import { useToast } from '@/hooks/use-toast';
 import { api } from '@/lib/api';
+import { DashboardShell } from '@/components/layout/DashboardShell';
+import { EmptyState, ErrorState, LoadingState } from '@/components/layout/PageStates';
+import { PARENT_NAV_ITEMS } from '@/lib/sidebarNavItems';
 
 interface Filho {
   id: string;
@@ -75,44 +78,20 @@ export function MeusFilhosPage() {
   };
 
   return (
-    <div className="min-h-screen bg-gray-50 py-8 px-4">
-      <div className="max-w-7xl mx-auto">
-        <Button
-          variant="ghost"
-          size="sm"
-          onClick={() => navigate('/responsavel')}
-          className="mb-4"
-        >
+    <DashboardShell items={PARENT_NAV_ITEMS} title="Turma e frequência" description="Acompanhe o progresso dos seus filhos nas turmas e encontros.">
+      <div>
+        <Button variant="ghost" size="sm" onClick={() => navigate('/pais')}>
           <ArrowLeft className="mr-2 h-4 w-4" />
-          Voltar
+          Voltar ao painel
         </Button>
-        <h1 className="text-3xl font-bold">Meus Filhos em Catequese</h1>
-        <p className="mt-2 text-gray-600">
-          Acompanhe o progresso de seus filhos nas turmas e encontros
-        </p>
       </div>
 
-      {error && (
-        <div className="mb-6 flex items-center gap-2 rounded-lg border border-red-200 bg-red-50 p-4 text-red-700">
-          <AlertCircle className="h-5 w-5" />
-          {error}
-        </div>
-      )}
+      {error && <ErrorState message={error} />}
 
       {loading ? (
-        <div className="flex items-center justify-center py-12">
-          <Loader2 className="h-6 w-6 animate-spin" />
-        </div>
+        <LoadingState label="Carregando seus filhos..." />
       ) : filhos.length === 0 ? (
-        <Card className="border-dashed">
-          <CardContent className="flex flex-col items-center justify-center py-12 text-center">
-            <Users className="mb-4 h-12 w-12 text-muted-foreground" />
-            <h3 className="mb-2 text-lg font-semibold">Nenhum filho registrado</h3>
-            <p className="text-sm text-muted-foreground">
-              Você não possui filhos registrados no sistema
-            </p>
-          </CardContent>
-        </Card>
+        <EmptyState icon={Users} title="Nenhum filho registrado" description="Você não possui filhos vinculados à sua conta. Entre em contato com a secretaria." />
       ) : (
         <div className="grid gap-6">
           {/* Cards de resumo */}
@@ -160,7 +139,7 @@ export function MeusFilhosPage() {
                   <TableHeader>
                     <TableRow>
                       <TableHead>Nome</TableHead>
-                      <TableHead>Data de Nascimento</TableHead>
+                      <TableHead className="hidden md:table-cell">Data de Nascimento</TableHead>
                       <TableHead>Etapa</TableHead>
                       <TableHead>Turma</TableHead>
                       <TableHead>Situação</TableHead>
@@ -171,7 +150,7 @@ export function MeusFilhosPage() {
                     {filhos.map((filho) => (
                       <TableRow key={filho.id}>
                         <TableCell className="font-medium">{filho.nome}</TableCell>
-                        <TableCell>{formatarData(filho.dataNascimento)}</TableCell>
+                        <TableCell className="hidden md:table-cell">{formatarData(filho.dataNascimento)}</TableCell>
                         <TableCell>
                           <Badge variant="outline">{filho.etapa?.nome}</Badge>
                         </TableCell>
@@ -209,6 +188,6 @@ export function MeusFilhosPage() {
           </Card>
       </div>
       )}
-    </div>
+    </DashboardShell>
   );
 }

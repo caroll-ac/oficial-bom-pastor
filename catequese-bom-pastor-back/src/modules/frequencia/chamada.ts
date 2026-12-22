@@ -19,6 +19,14 @@ export function resumoChamada(registrados: number, esperados: number): ResumoCha
 /** O schema não tem status de encontro: o cancelamento é registrado como prefixo em `observacoes`. */
 export const PREFIXO_CANCELADO = '[CANCELADO]';
 
+/**
+ * Filtro Prisma para encontros NÃO cancelados. O `OR` com `observacoes: null` é necessário porque
+ * `NOT startsWith` descarta linhas com observação nula (NULL em SQL).
+ */
+export const ENCONTRO_NAO_CANCELADO = {
+  OR: [{ observacoes: null }, { NOT: { observacoes: { startsWith: PREFIXO_CANCELADO } } }],
+} as const;
+
 export function estaCancelado(observacoes?: string | null): boolean {
   return typeof observacoes === 'string' && observacoes.startsWith(PREFIXO_CANCELADO);
 }

@@ -14,9 +14,8 @@ export const ADMIN_NAV_ITEMS: SidebarNavItem[] = [
   { label: "Comunicação", to: "/comunicacao", icon: MessageCircle },
   { label: "Usuários e perfis", to: "/admin/usuarios", icon: UserRound },
   { label: "Conteúdos", to: "/admin/conteudos", icon: BookOpen },
-  { label: "Turmas e catequistas", to: "/admin/vinculos-turmas", icon: Users },
+  { label: "Turmas", to: "/admin/vinculos-turmas", icon: Users },
   { label: "Encontros", to: "/coordenador/encontros", icon: Calendar },
-  { label: "Frequência", to: "/coordenador/analisar-frequencia", icon: ClipboardList },
   { label: "Matrículas", to: "/secretaria/matriculas", icon: FileText },
   { label: "Decisões de matrícula", to: "/coordenador/matriculas", icon: ClipboardList },
   { label: "Rematrículas", to: "/admin/renovacoes", icon: ClipboardList },
@@ -55,14 +54,30 @@ export const SECRETARIA_NAV_ITEMS: SidebarNavItem[] = [
 ];
 
 export const COORDENADOR_NAV_ITEMS: SidebarNavItem[] = [
-  { label: "Aprovação de matrículas", to: "/coordenador/matriculas", icon: ClipboardList },
-  { label: "Operações de matrículas", to: "/secretaria/matriculas", icon: FileText },
-  { label: "Rematrículas", to: "/coordenador/renovacoes", icon: ClipboardList },
+  { label: "Dashboard", to: "/coordenador", icon: Users },
+  { label: "Conteúdos", to: "/coordenador/conteudos", icon: BookOpen },
+  { label: "Turmas", to: "/coordenador/turmas", icon: Users },
   { label: "Atribuir turma", to: "/coordenador/atribuir-turma", icon: Users },
   { label: "Encontros", to: "/coordenador/encontros", icon: Calendar },
-  { label: "Analisar frequência", to: "/coordenador/analisar-frequencia", icon: ClipboardList },
+  { label: "Frequência por turma", to: "/coordenador/analisar-frequencia", icon: ClipboardList },
+  { label: "Matrículas", to: "/secretaria/matriculas", icon: FileText },
+  { label: "Decisões de matrícula", to: "/coordenador/matriculas", icon: ClipboardList },
+  { label: "Rematrículas", to: "/coordenador/renovacoes", icon: ClipboardList },
+  { label: "Meu perfil", to: "/perfil", icon: UserRound },
 ];
 
 export function getDashboardNavItems(isAdminRoute: boolean): SidebarNavItem[] {
   return isAdminRoute ? ADMIN_NAV_ITEMS : CATECHIST_NAV_ITEMS;
+}
+
+/** Menu único por perfil: todas as páginas usam o mesmo, independentemente de quem as renderiza. */
+export function navItemsPorPerfil(role: string | null | undefined): SidebarNavItem[] | null {
+  switch (role) {
+    case "admin": return ADMIN_NAV_ITEMS;
+    case "secretaria": return SECRETARIA_NAV_ITEMS;
+    case "coordenador": return COORDENADOR_NAV_ITEMS;
+    case "catequista": return CATECHIST_NAV_ITEMS;
+    case "responsavel": return PARENT_NAV_ITEMS;
+    default: return null;
+  }
 }

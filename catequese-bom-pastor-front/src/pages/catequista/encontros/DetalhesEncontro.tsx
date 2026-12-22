@@ -4,6 +4,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { useEncontros, EncontroCatequetico } from '@/hooks/useEncontros';
 import { AlertCircle, ArrowLeft } from 'lucide-react';
+import { DashboardShell } from '@/components/layout/DashboardShell';
 import { format } from 'date-fns';
 import { ptBR } from 'date-fns/locale';
 import {
@@ -43,15 +44,15 @@ export function DetalhesEncontroPage() {
 
   if (loading) {
     return (
-      <div className="container mx-auto py-8">
+      <DashboardShell title="Encontro" description="Detalhes e frequência do encontro.">
         <p className="text-gray-500 text-center">Carregando...</p>
-      </div>
+      </DashboardShell>
     );
   }
 
   if (error || !encontro) {
     return (
-      <div className="container mx-auto py-8">
+      <DashboardShell title="Encontro" description="Detalhes e frequência do encontro.">
         <div className="flex items-center gap-2 p-4 bg-red-50 border border-red-200 rounded">
           <AlertCircle className="w-5 h-5 text-red-600" />
           <span className="text-red-700">{error || 'Encontro não encontrado'}</span>
@@ -62,7 +63,7 @@ export function DetalhesEncontroPage() {
         >
           Voltar
         </Button>
-      </div>
+      </DashboardShell>
     );
   }
 
@@ -72,7 +73,7 @@ export function DetalhesEncontroPage() {
   const total = encontro.totalParticipantes || 0;
 
   return (
-    <div className="container mx-auto py-8">
+    <DashboardShell title="Encontro" description="Detalhes e frequência do encontro.">
       <Button
         variant="ghost"
         size="sm"
@@ -100,7 +101,7 @@ export function DetalhesEncontroPage() {
             </div>
             <div>
               <p className="text-sm font-semibold text-gray-600">Local</p>
-              <p className="text-lg">{encontro.local || '-'}</p>
+              <p className="text-lg">{encontro.turma?.local || encontro.local || '-'}</p>
             </div>
             {encontro.conteudo && (
               <div>
@@ -217,6 +218,6 @@ export function DetalhesEncontroPage() {
           </CardContent>
         </Card>
       )}
-    </div>
+    </DashboardShell>
   );
 }

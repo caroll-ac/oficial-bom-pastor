@@ -16,13 +16,21 @@ import { CriarEncontroInput, AtualizarEncontroInput, EncontroCatequetico } from 
 
 interface EncontroFormProps {
   conteudos?: Array<{ id: string; titulo: string }>;
-  turmas?: Array<{ id: string; nome: string }>;
+  turmas?: Array<{ id: string; nome: string; local?: string | null }>;
   onSubmit: (data: CriarEncontroInput | AtualizarEncontroInput) => Promise<void>;
   onCancel: () => void;
   initialData?: EncontroCatequetico;
   isLoading?: boolean;
   error?: string;
 }
+
+/** Valor de <input type="datetime-local"> no horário local (toISOString() devolveria UTC e deslocaria a hora). */
+const paraCampoDataHora = (valor: string) => {
+  const data = new Date(valor);
+  if (Number.isNaN(data.getTime())) return '';
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${data.getFullYear()}-${pad(data.getMonth() + 1)}-${pad(data.getDate())}T${pad(data.getHours())}:${pad(data.getMinutes())}`;
+};
 
 export const EncontroForm = ({
   conteudos = [],
@@ -35,25 +43,32 @@ export const EncontroForm = ({
 }: EncontroFormProps) => {
   const [formData, setFormData] = useState({
     turmaId: initialData?.turmaId || '',
-    data: initialData?.data ? new Date(initialData.data).toISOString().slice(0, 16) : '',
+    data: initialData?.data ? paraCampoDataHora(initialData.data) : '',
     tema: initialData?.tema || '',
     conteudoId: initialData?.conteudoId || '',
-    local: initialData?.local || '',
     observacoes: initialData?.observacoes || '',
   });
 
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const turmaSelecionada = turmas.find((turma) => turma.id === formData.turmaId);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     
-    if (!formData.turmaId || !formData.data || !formData.tema) {
+    if (!formData.turmaId || !formData.data || !formData.tema || (!initialData && !formData.conteudoId)) {
       return;
     }
 
+    // Envia somente os campos aceitos pela API. O local do encontro é o da turma (não é enviado).
+    const dataIso = new Date(formData.data).toISOString();
+    const observacoes = formData.observacoes.trim() || undefined;
+    const payload: CriarEncontroInput | AtualizarEncontroInput = initialData
+      ? { data: dataIso, tema: formData.tema.trim(), conteudoId: formData.conteudoId || undefined, observacoes }
+      : { turmaId: formData.turmaId, data: dataIso, tema: formData.tema.trim(), conteudoId: formData.conteudoId, observacoes };
+
     try {
       setIsSubmitting(true);
-      await onSubmit(formData);
+      await onSubmit(payload);
     } finally {
       setIsSubmitting(false);
     }
@@ -95,6 +110,11 @@ export const EncontroForm = ({
                 ))}
               </SelectContent>
             </Select>
+            {turmaSelecionada && (
+              <p className="mt-1 text-sm text-muted-foreground">
+                Local: {turmaSelecionada.local || 'não informado na turma'} (definido no cadastro da turma)
+              </p>
+            )}
           </div>
 
           <div>
@@ -127,7 +147,7 @@ export const EncontroForm = ({
           </div>
 
           <div>
-            <Label htmlFor="conteudoId">Conteúdo</Label>
+            <Label htmlFor="conteudoId">Conteúdo *</Label>
             <Select
               value={formData.conteudoId}
               onValueChange={(value) =>
@@ -146,20 +166,11 @@ export const EncontroForm = ({
                 ))}
               </SelectContent>
             </Select>
-          </div>
-
-          <div>
-            <Label htmlFor="local">Local</Label>
-            <Input
-              id="local"
-              type="text"
-              placeholder="ex: Sala de reuniões"
-              value={formData.local}
-              onChange={(e) =>
-                setFormData({ ...formData, local: e.target.value })
-              }
-              disabled={isSubmitting || isLoading}
-            />
+            {conteudos.length === 0 && (
+              <p className="mt-1 text-sm text-destructive">
+                Nenhum conteúdo disponível. Catequistas só usam conteúdos liberados pela coordenação.
+              </p>
+            )}
           </div>
 
           <div>
@@ -187,7 +198,7 @@ export const EncontroForm = ({
             </Button>
             <Button
               type="submit"
-              disabled={isSubmitting || isLoading || !formData.turmaId || !formData.data || !formData.tema}
+              disabled={isSubmitting || isLoading || !formData.turmaId || !formData.data || !formData.tema || (!initialData && !formData.conteudoId)}
             >
               {isSubmitting || isLoading ? 'Salvando...' : 'Salvar'}
             </Button>

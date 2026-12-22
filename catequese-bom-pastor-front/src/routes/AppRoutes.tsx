@@ -8,6 +8,7 @@ import { RenovacaoAdmin, RenovacaoResponsavel, RenovacaoSecretaria } from "@/pag
 import ParentDocumentos from "@/pages/responsavel/ParentDocumentos";
 import ParentDashboard from "@/pages/responsavel/ParentDashboard";
 import ParentComunicacao from "@/pages/responsavel/ParentComunicacao";
+import NovaMensagem from "@/pages/comunicacao/NovaMensagem";
 import ParentCronograma from "@/pages/responsavel/ParentCronograma";
 import { MeusFilhosPage } from "@/pages/responsavel/MeusFilhosPage";
 import { FrequenciaFilhoPage } from "@/pages/responsavel/FrequenciaFilhoPage";
@@ -17,9 +18,15 @@ import ProtectedRoute from "@/components/auth/protectedRoute";
 import MeuPerfil from "@/pages/shared/MeuPerfil";
 import CentralAdministrativa from "@/pages/shared/CentralAdministrativa";
 import AdministrarUsuarios from "@/pages/shared/AdministrarUsuarios";
+import NovoUsuario from "@/pages/admin/usuarios/NovoUsuario";
+import DetalheUsuario from "@/pages/admin/usuarios/DetalheUsuario";
 import AreaCatequista from "@/pages/catequista/AreaCatequista";
 import AdministrarConteudos from "@/pages/catequista/AdministrarConteudos";
+import NovoConteudo from "@/pages/admin/conteudos/NovoConteudo";
+import DetalheConteudo from "@/pages/admin/conteudos/DetalheConteudo";
 import AdministrarTurmas from "@/pages/catequista/AdministrarTurmas";
+import NovaTurma from "@/pages/admin/turmas/NovaTurma";
+import DetalheTurma from "@/pages/admin/turmas/DetalheTurma";
 import { RegistrarFrequenciaPage } from "@/pages/catequista/frequencia/RegistrarFrequencia";
 import MatriculaPage from "@/pages/public/MatriculaPage";
 import FuncionalidadeIndisponivel from "@/pages/shared/FuncionalidadeIndisponivel";
@@ -47,6 +54,7 @@ const AppRoutes = () => (
                 <Route path="/perfil" element={<MeuPerfil />} />
                 <Route element={<ProtectedRoute roles={["admin", "catequista"]} />}>
                   <Route path="/comunicacao" element={<ParentComunicacao />} />
+                  <Route path="/comunicacao/nova" element={<NovaMensagem />} />
                 </Route>
 
                 <Route element={<ProtectedRoute roles={["secretaria", "coordenador", "admin"]} />}>
@@ -55,9 +63,16 @@ const AppRoutes = () => (
                 </Route>
 
                 <Route element={<ProtectedRoute roles={["coordenador", "admin"]} />}>
+                <Route path="/coordenador" element={<CentralAdministrativa />} />
                 <Route path="/coordenador/matriculas" element={<CoordenadorMatriculasPage />} />
                 <Route path="/coordenador/renovacoes" element={<RenovacaoAdmin />} />
                 <Route path="/coordenador/atribuir-turma" element={<AtribuirTurmaPage />} />
+                <Route path="/coordenador/turmas" element={<AdministrarTurmas />} />
+                <Route path="/coordenador/turmas/nova" element={<NovaTurma />} />
+                <Route path="/coordenador/turmas/:id" element={<DetalheTurma />} />
+                <Route path="/coordenador/conteudos" element={<AdministrarConteudos />} />
+                <Route path="/coordenador/conteudos/novo" element={<NovoConteudo />} />
+                <Route path="/coordenador/conteudos/:id" element={<DetalheConteudo />} />
                 <Route path="/coordenador/analisar-frequencia" element={<AnalisarFrequenciaPage />} />
                 <Route path="/coordenador/encontros" element={<CoordenadorEncontrosPage />} />
                 <Route path="/coordenador/encontros/:id" element={<DetalhesEncontroPage />} />
@@ -71,6 +86,7 @@ const AppRoutes = () => (
                 <Route path="/pais/encontros/:id" element={<DetalhesEncontroPage />} />
                 <Route path="/pais/frequencia/:filhoId" element={<FrequenciaFilhoPage />} />
                 <Route path="/pais/comunicacao" element={<ParentComunicacao />} />
+                <Route path="/pais/comunicacao/nova" element={<NovaMensagem />} />
                 <Route path="/pais/renovacao" element={<RenovacaoResponsavel />} />
                 <Route path="/pais/documentos" element={<ParentDocumentos />} />
                 <Route path="/pais/cronograma" element={<ParentCronograma />} />
@@ -80,8 +96,14 @@ const AppRoutes = () => (
                 <Route element={<ProtectedRoute roles={["admin"]} />}>
                 <Route path="/admin" element={<CentralAdministrativa />} />
                 <Route path="/admin/usuarios" element={<AdministrarUsuarios />} />
+                <Route path="/admin/usuarios/novo" element={<NovoUsuario />} />
+                <Route path="/admin/usuarios/:id" element={<DetalheUsuario />} />
                 <Route path="/admin/conteudos" element={<AdministrarConteudos />} />
+                <Route path="/admin/conteudos/novo" element={<NovoConteudo />} />
+                <Route path="/admin/conteudos/:id" element={<DetalheConteudo />} />
                 <Route path="/admin/vinculos-turmas" element={<AdministrarTurmas />} />
+                <Route path="/admin/vinculos-turmas/nova" element={<NovaTurma />} />
+                <Route path="/admin/vinculos-turmas/:id" element={<DetalheTurma />} />
                 <Route path="/admin/renovacoes" element={<RenovacaoAdmin />} />
                 <Route path="/admin/turmas" element={<Navigate to="/admin/vinculos-turmas" replace />} />
                 <Route path="/admin/add-catequizando" element={<Navigate to="/admin/vinculos-turmas" replace />} />

@@ -1,72 +1,68 @@
-import { fetchWithAuth } from '@/lib/api';
-import { useState, useEffect } from 'react';
-import { useNavigate } from 'react-router-dom';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select';
-import { Button } from '@/components/ui/button';
-import { FrequenciaTable, FrequenciaStats, FrequenciaFilters } from '@/components/frequencia';
-import { useFrequencia } from '@/hooks/useFrequencia';
-import { AlertCircle, ArrowLeft } from 'lucide-react';
+import { useCallback, useEffect, useState } from "react";
+import { DashboardShell } from "@/components/layout/DashboardShell";
+import { EmptyState, ErrorState, LoadingState, StatCard } from "@/components/layout/PageStates";
+import { Badge } from "@/components/ui/badge";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Label } from "@/components/ui/label";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { FrequenciaTable, FrequenciaStats, FrequenciaFilters } from "@/components/frequencia";
+import { useFrequencia } from "@/hooks/useFrequencia";
+import { fetchWithAuth } from "@/lib/api";
+import { SELECT_CLASS } from "@/lib/turmasAdmin";
 
 interface Turma {
   id: string;
   nome: string;
-  local: string;
+  local?: string;
 }
 
+type StatusFiltro = "PRESENTE" | "AUSENTE" | "JUSTIFICADO" | "TODOS";
+
 export function AnalisarFrequenciaPage() {
-  const navigate = useNavigate();
   const { loading, error, frequencias, estatisticas, listarFrequenciaTurma, carregarEstatisticasTurma } = useFrequencia();
 
   const [turmas, setTurmas] = useState<Turma[]>([]);
-  const [turmaId, setTurmaId] = useState<string>('');
+  const [turmaId, setTurmaId] = useState("");
   const [turmasLoading, setTurmasLoading] = useState(true);
-  const [filterStatus, setFilterStatus] = useState<'PRESENTE' | 'AUSENTE' | 'JUSTIFICADO' | 'TODOS'>('TODOS');
+  const [turmasErro, setTurmasErro] = useState<string | null>(null);
+  const [filterStatus, setFilterStatus] = useState<StatusFiltro>("TODOS");
 
   useEffect(() => {
-    carregarTurmas();
+    const carregarTurmas = async () => {
+      try {
+        setTurmasLoading(true);
+        const response = await fetchWithAuth("/api/turmas?limit=100");
+        if (!response.ok) throw new Error("Erro ao carregar turmas");
+        const data = await response.json();
+        // a API devolve { total, turmas }
+        setTurmas(Array.isArray(data) ? data : (data?.turmas ?? []));
+      } catch (err) {
+        setTurmasErro(err instanceof Error ? err.message : "Erro ao carregar turmas");
+      } finally {
+        setTurmasLoading(false);
+      }
+    };
+    void carregarTurmas();
   }, []);
 
-  useEffect(() => {
-    if (turmaId) {
-      carregarFrequencias();
-    }
-  }, [turmaId]);
-
-  const carregarTurmas = async () => {
-    try {
-      setTurmasLoading(true);
-      const response = await fetchWithAuth('/api/turmas?limit=100');
-
-      if (!response.ok) throw new Error('Erro ao carregar turmas');
-
-      const data = await response.json();
-      // a API devolve { total, turmas }
-      setTurmas(Array.isArray(data) ? data : (data?.turmas ?? []));
-    } catch (err) {
-      console.error('Erro ao carregar turmas:', err);
-    } finally {
-      setTurmasLoading(false);
-    }
-  };
-
-  const carregarFrequencias = async () => {
+  const carregarFrequencias = useCallback(async () => {
     if (!turmaId) return;
     try {
       await Promise.all([listarFrequenciaTurma(turmaId), carregarEstatisticasTurma(turmaId)]);
     } catch (err) {
-      console.error('Erro ao carregar frequências:', err);
+      console.error("Erro ao carregar frequências:", err);
     }
-  };
+    // o hook devolve funções novas a cada render; recarrega apenas quando a turma muda
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [turmaId]);
+
+  useEffect(() => {
+    void carregarFrequencias();
+  }, [carregarFrequencias]);
 
   // Estatísticas vêm do servidor (toda a turma), e não da página de registros exibida na tabela.
-  const calcularEstatisticas = () => ({
+  const stats = {
     totalAulas: estatisticas?.totalEncontros ?? 0,
     totalPresentes: estatisticas?.presentes ?? 0,
     totalAusentes: estatisticas?.ausentes ?? 0,
@@ -74,86 +70,134 @@ export function AnalisarFrequenciaPage() {
     percentualPresenca: estatisticas?.percentualPresenca ?? 0,
     percentualFaltas: estatisticas?.percentualFaltas ?? 0,
     percentualJustificados: estatisticas?.percentualJustificados ?? 0,
-  });
-
-  const stats = calcularEstatisticas();
+  };
 
   return (
-    <div className="space-y-6">
-      <div className="flex items-center gap-2">
-        <Button variant="ghost" size="sm" onClick={() => navigate(-1)}>
-          <ArrowLeft className="h-4 w-4" />
-        </Button>
-        <div>
-          <h1 className="text-3xl font-bold">Analisar Frequência</h1>
-          <p className="text-gray-600 text-sm">Visualize e gerencie a frequência das turmas</p>
+    <DashboardShell title="Frequência por turma" description="Selecione uma turma e consulte a frequência detalhada.">
+      <div className="space-y-4">
+        <div className="max-w-md space-y-2">
+          <Label htmlFor="turma-frequencia">Turma</Label>
+          <select
+            id="turma-frequencia"
+            className={SELECT_CLASS}
+            value={turmaId}
+            disabled={turmasLoading}
+            onChange={(e) => {
+              setTurmaId(e.target.value);
+              setFilterStatus("TODOS");
+            }}
+          >
+            <option value="">{turmasLoading ? "Carregando..." : "Selecione uma turma"}</option>
+            {turmas.map((t) => (
+              <option key={t.id} value={t.id}>
+                {t.nome}
+                {t.local ? ` (${t.local})` : ""}
+              </option>
+            ))}
+          </select>
         </div>
+
+        {turmasErro && <ErrorState message={turmasErro} />}
+        {error && <ErrorState message={error} />}
+
+        {!turmaId ? (
+          !turmasLoading && !turmasErro && (
+            <EmptyState title="Selecione uma turma" description="Os indicadores e registros de frequência aparecem aqui." />
+          )
+        ) : loading && !estatisticas ? (
+          <LoadingState label="Carregando frequência..." />
+        ) : (
+          <Tabs defaultValue="resumo" className="space-y-4">
+            <TabsList>
+              <TabsTrigger value="resumo">Resumo</TabsTrigger>
+              <TabsTrigger value="registros">Registros detalhados</TabsTrigger>
+            </TabsList>
+
+            <TabsContent value="resumo" className="space-y-4">
+              {estatisticas && (
+                <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                  <StatCard
+                    label="Encontros realizados"
+                    value={estatisticas.totalEncontros}
+                    hint={estatisticas.encontrosCancelados > 0 ? `${estatisticas.encontrosCancelados} cancelado(s) fora da conta` : undefined}
+                  />
+                  <StatCard label="Registros de presença" value={estatisticas.totalRegistros} />
+                  <StatCard label="Presença da turma" value={`${estatisticas.percentualPresenca}%`} tone="success" />
+                  <StatCard
+                    label="Chamadas pendentes"
+                    value={estatisticas.chamadas.pendentes}
+                    tone={estatisticas.chamadas.pendentes ? "warning" : "default"}
+                    hint={`${estatisticas.chamadas.concluidas} concluída(s) · ${estatisticas.chamadas.parciais} parcial(is)`}
+                  />
+                </div>
+              )}
+
+              {estatisticas && (
+                <Card>
+                  <CardHeader className="pb-3">
+                    <CardTitle className="text-base">Frequência por catequizando</CardTitle>
+                    <CardDescription>Cálculo feito pelo servidor sobre toda a turma.</CardDescription>
+                  </CardHeader>
+                  <CardContent>
+                    {estatisticas.porCatequizando.length === 0 ? (
+                      <EmptyState title="Sem registros" description="Nenhuma presença registrada para esta turma." />
+                    ) : (
+                      <div className="overflow-x-auto rounded-md border">
+                        <Table>
+                          <TableHeader>
+                            <TableRow>
+                              <TableHead>Catequizando</TableHead>
+                              <TableHead className="text-right">Presentes</TableHead>
+                              <TableHead className="text-right">Ausentes</TableHead>
+                              <TableHead className="text-right">Justificados</TableHead>
+                              <TableHead className="text-right">Presença</TableHead>
+                            </TableRow>
+                          </TableHeader>
+                          <TableBody>
+                            {estatisticas.porCatequizando.map((c) => (
+                              <TableRow key={c.catequizandoId}>
+                                <TableCell className="font-medium">{c.nome}</TableCell>
+                                <TableCell className="text-right">{c.presentes}</TableCell>
+                                <TableCell className="text-right">{c.ausentes}</TableCell>
+                                <TableCell className="text-right">{c.justificados}</TableCell>
+                                <TableCell className="text-right">
+                                  <Badge variant={c.percentualPresenca >= 75 ? "secondary" : "destructive"}>{c.percentualPresenca}%</Badge>
+                                </TableCell>
+                              </TableRow>
+                            ))}
+                          </TableBody>
+                        </Table>
+                      </div>
+                    )}
+                  </CardContent>
+                </Card>
+              )}
+
+              <FrequenciaStats stats={stats} titulo="Distribuição da turma" showChart={true} />
+            </TabsContent>
+
+            <TabsContent value="registros" className="space-y-4">
+              <FrequenciaFilters
+                turmas={turmas}
+                onFilterChange={(filters) => setFilterStatus((filters.status as StatusFiltro) || "TODOS")}
+                loading={loading}
+                showTurmaFilter={false}
+                showStatusFilter={true}
+                showDateFilter={false}
+                showCatequizandoFilter={false}
+              />
+              <FrequenciaTable
+                frequencias={frequencias.map((f) => ({ ...f, dataRegistro: f.dataRegistro ?? f.encontroData ?? "" })) as never}
+                loading={loading}
+                filterStatus={filterStatus}
+                sortBy="catequizando"
+              />
+            </TabsContent>
+          </Tabs>
+        )}
       </div>
-
-      {error && (
-        <Card className="border-red-200 bg-red-50">
-          <CardContent className="pt-6 text-red-800 flex items-center gap-2">
-            <AlertCircle className="h-5 w-5" />
-            {error}
-          </CardContent>
-        </Card>
-      )}
-
-      <Card>
-        <CardHeader>
-          <CardTitle>Seleção de Turma</CardTitle>
-        </CardHeader>
-        <CardContent>
-          <Select value={turmaId} onValueChange={setTurmaId} disabled={turmasLoading}>
-            <SelectTrigger>
-              <SelectValue placeholder={turmasLoading ? 'Carregando...' : 'Selecione uma turma'} />
-            </SelectTrigger>
-            <SelectContent>
-              {turmas.map((turma) => (
-                <SelectItem key={turma.id} value={turma.id}>
-                  {turma.nome} ({turma.local})
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        </CardContent>
-      </Card>
-
-      {turmaId && (
-        <>
-          <FrequenciaFilters
-            turmas={turmas}
-            onFilterChange={(filters) => setFilterStatus(filters.status as any || 'TODOS')}
-            loading={loading}
-            showTurmaFilter={false}
-            showStatusFilter={true}
-            showDateFilter={false}
-            showCatequizandoFilter={false}
-          />
-
-          <FrequenciaStats stats={stats} titulo="Estatísticas da Turma" showChart={true} />
-
-          {estatisticas && (
-            <Card>
-              <CardContent className="pt-6 text-sm text-gray-700 flex flex-wrap gap-x-6 gap-y-1">
-                <span>Chamadas concluídas: {estatisticas.chamadas.concluidas}</span>
-                <span>Parciais: {estatisticas.chamadas.parciais}</span>
-                <span>Pendentes: {estatisticas.chamadas.pendentes}</span>
-                {estatisticas.encontrosCancelados > 0 && <span>Encontros cancelados: {estatisticas.encontrosCancelados}</span>}
-              </CardContent>
-            </Card>
-          )}
-
-          <FrequenciaTable
-            frequencias={
-              frequencias.map((f) => ({ ...f, dataRegistro: f.dataRegistro ?? f.encontroData ?? '' })) as any
-            }
-            loading={loading}
-            filterStatus={filterStatus}
-            sortBy="catequizando"
-          />
-        </>
-      )}
-    </div>
+    </DashboardShell>
   );
 }
+
+export default AnalisarFrequenciaPage;

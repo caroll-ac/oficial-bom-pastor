@@ -3,7 +3,8 @@ import { EncontrosService } from './encontros.service';
 import { PrismaService } from '../../common/prisma/prisma.service';
 import { USER_ROLES } from '../../common/constants/user-roles';
 import { ForbiddenException, NotFoundException, BadRequestException } from '@nestjs/common';
-import { ERRO_CONTEUDO_NAO_LIBERADO, ERRO_TURMA_SEM_ACESSO } from './encontros.service';
+import { ERRO_CONTEUDO_INCOMPATIVEL, ERRO_CONTEUDO_NAO_LIBERADO, ERRO_TURMA_SEM_ACESSO } from './encontros.service';
+import { filtroConteudoAcessivel } from '../conteudos/acesso-conteudo';
 
 describe('EncontrosService', () => {
   let service: EncontrosService;
@@ -35,6 +36,7 @@ describe('EncontrosService', () => {
     conteudoCatequetico: {
       findUnique: jest.fn(),
       findMany: jest.fn(),
+      findFirst: jest.fn(),
     },
     frequencia: {
       findMany: jest.fn(),
@@ -309,7 +311,7 @@ describe('EncontrosService', () => {
     describe('CATEQUISTA', () => {
       it('cria em turma vinculada com conteúdo liberado a ele', async () => {
         mockPrismaService.turma.findFirst.mockResolvedValue({ id: BigInt('1') });
-        mockPrismaService.disponibilizacaoConteudo.findFirst.mockResolvedValue({ id: BigInt('9') });
+        mockPrismaService.conteudoCatequetico.findFirst.mockResolvedValue({ id: BigInt('1') });
         mockPrismaService.encontroCatequetico.create.mockResolvedValue(criado());
 
         const result = await service.criarEncontro('7', USER_ROLES.CATEQUISTA, dto);
@@ -319,8 +321,9 @@ describe('EncontrosService', () => {
           where: { id: BigInt('1'), catequistas: { some: { catequista: { usuarioId: BigInt('7') } } } },
           select: { id: true },
         });
-        expect(mockPrismaService.disponibilizacaoConteudo.findFirst).toHaveBeenCalledWith({
-          where: { conteudoId: BigInt('1'), ativo: true, catequista: { usuarioId: BigInt('7') } },
+        // acesso individual ativo OU automático pela etapa desta turma, sem restrição individual
+        expect(mockPrismaService.conteudoCatequetico.findFirst).toHaveBeenCalledWith({
+          where: { id: BigInt('1'), ...filtroConteudoAcessivel(BigInt('7'), BigInt('1')) },
           select: { id: true },
         });
         expect(mockPrismaService.encontroCatequetico.create).toHaveBeenCalledTimes(1);
@@ -339,11 +342,27 @@ describe('EncontrosService', () => {
 
       it('nega conteúdo não liberado a este catequista', async () => {
         mockPrismaService.turma.findFirst.mockResolvedValue({ id: BigInt('1') });
-        mockPrismaService.disponibilizacaoConteudo.findFirst.mockResolvedValue(null);
+        mockPrismaService.conteudoCatequetico.findFirst.mockResolvedValue(null);
 
         await expect(service.criarEncontro('7', USER_ROLES.CATEQUISTA, dto)).rejects.toThrow(
           ERRO_CONTEUDO_NAO_LIBERADO,
         );
+        expect(mockPrismaService.encontroCatequetico.create).not.toHaveBeenCalled();
+      });
+
+      it('nega conteúdo acessível ao catequista mas de outra etapa que não a da turma do encontro', async () => {
+        mockPrismaService.turma.findFirst.mockResolvedValue({ id: BigInt('1') });
+        mockPrismaService.conteudoCatequetico.findFirst
+          .mockResolvedValueOnce(null) // não compatível com a turma
+          .mockResolvedValueOnce({ id: BigInt('1') }); // mas acessível por outra turma dele
+
+        await expect(service.criarEncontro('7', USER_ROLES.CATEQUISTA, dto)).rejects.toThrow(
+          ERRO_CONTEUDO_INCOMPATIVEL,
+        );
+        expect(mockPrismaService.conteudoCatequetico.findFirst.mock.calls[1][0].where).toEqual({
+          id: BigInt('1'),
+          ...filtroConteudoAcessivel(BigInt('7')),
+        });
         expect(mockPrismaService.encontroCatequetico.create).not.toHaveBeenCalled();
       });
 
@@ -435,6 +454,75 @@ describe('EncontrosService', () => {
     });
   });
 
+  describe('privacidade na listagem e nas estatísticas', () => {
+    const encontroComTurma = {
+      id: BigInt(1),
+      turmaId: BigInt(1),
+      conteudoId: BigInt(1),
+      data: new Date(),
+      tema: 'T',
+      observacoes: null,
+      turma: { id: BigInt(1), nome: 'A', etapa: { id: BigInt(1), nome: 'E' }, _count: { catequizandos: 3 } },
+      conteudo: { id: BigInt(1), titulo: 'C' },
+      frequencias: [],
+      _count: { frequencias: 0 },
+    };
+
+    it('responsável: o filtro de frequências por família é aplicado na consulta ao banco', async () => {
+      mockPrismaService.catequizando.findMany.mockResolvedValue([{ turmaId: BigInt(1) }]);
+      mockPrismaService.encontroCatequetico.findMany.mockResolvedValue([encontroComTurma]);
+      mockPrismaService.encontroCatequetico.count.mockResolvedValue(1);
+
+      await service.listarEncontros('7', USER_ROLES.RESPONSAVEL, undefined, 20, 0);
+
+      const include = mockPrismaService.encontroCatequetico.findMany.mock.calls.at(-1)[0].include;
+      expect(include.frequencias.where).toEqual({ catequizando: { responsavel: { usuarioId: BigInt(7) } } });
+      // A listagem não pede o nome de ninguém: só id, status e catequizandoId
+      expect(include.frequencias.select.catequizando).toBeUndefined();
+    });
+
+    it('a listagem devolve o local cadastrado na turma como local do encontro', async () => {
+      mockPrismaService.encontroCatequetico.findMany.mockResolvedValue([
+        { ...encontroComTurma, turma: { ...encontroComTurma.turma, local: 'Sala 3' } },
+      ]);
+      mockPrismaService.encontroCatequetico.count.mockResolvedValue(1);
+
+      const resultado = await service.listarEncontros('1', USER_ROLES.COORDENADOR, undefined, 20, 0);
+
+      expect(mockPrismaService.encontroCatequetico.findMany.mock.calls.at(-1)[0].include.turma.select.local).toBe(true);
+      expect(resultado.encontros[0].turma.local).toBe('Sala 3');
+    });
+
+    it.each([USER_ROLES.COORDENADOR, USER_ROLES.ADMINISTRADOR])('%s continua vendo todas as frequências', async (role) => {
+      mockPrismaService.encontroCatequetico.findMany.mockResolvedValue([encontroComTurma]);
+      mockPrismaService.encontroCatequetico.count.mockResolvedValue(1);
+
+      await service.listarEncontros('1', role, undefined, 20, 0);
+
+      const include = mockPrismaService.encontroCatequetico.findMany.mock.calls.at(-1)[0].include;
+      expect(include.frequencias.where).toBeUndefined();
+    });
+
+    it('responsável não lista encontros de turma de outra família', async () => {
+      mockPrismaService.catequizando.findMany.mockResolvedValue([{ turmaId: BigInt(1) }]);
+
+      await expect(service.listarEncontros('7', USER_ROLES.RESPONSAVEL, '99', 20, 0)).rejects.toThrow(ForbiddenException);
+    });
+
+    it('estatísticas ignoram encontros cancelados e o responsável só conta os próprios filhos', async () => {
+      mockPrismaService.catequizando.findMany.mockResolvedValue([{ turmaId: BigInt(1) }]);
+      mockPrismaService.encontroCatequetico.count.mockResolvedValue(2);
+      mockPrismaService.frequencia.findMany.mockResolvedValue([{ status: 'PRESENTE' }, { status: 'AUSENTE' }]);
+
+      const resultado = await service.obterEstatisticas(USER_ROLES.RESPONSAVEL, '7');
+
+      const where = mockPrismaService.frequencia.findMany.mock.calls.at(-1)[0].where;
+      expect(JSON.stringify(where.encontro, (_k, v) => (typeof v === 'bigint' ? v.toString() : v))).toContain('[CANCELADO]');
+      expect(where.catequizando).toEqual({ responsavel: { usuarioId: BigInt(7) } });
+      expect(resultado.participacaoMedia).toBe(50);
+    });
+  });
+
   describe('visão do responsável e conteúdos', () => {
     it('responsável recebe só a frequência dos próprios filhos, sem catequistas', async () => {
       mockPrismaService.encontroCatequetico.findUnique.mockResolvedValue({
@@ -471,16 +559,13 @@ describe('EncontrosService', () => {
     });
 
     it('catequista lista só conteúdos liberados a ele; gestão lista todos; outros perfis são negados', async () => {
-      mockPrismaService.disponibilizacaoConteudo.findMany.mockResolvedValue([
-        { conteudo: { id: BigInt(2), titulo: 'Liberado' } },
-      ]);
+      mockPrismaService.conteudoCatequetico.findMany.mockResolvedValueOnce([{ id: BigInt(2), titulo: 'Liberado' }]);
       await expect(service.listarConteudos('7', USER_ROLES.CATEQUISTA)).resolves.toEqual([
         { id: '2', titulo: 'Liberado' },
       ]);
-      expect(mockPrismaService.disponibilizacaoConteudo.findMany.mock.calls[0][0].where).toEqual({
-        ativo: true,
-        catequista: { usuarioId: BigInt(7) },
-      });
+      expect(mockPrismaService.conteudoCatequetico.findMany.mock.calls[0][0].where).toEqual(
+        filtroConteudoAcessivel(BigInt(7)),
+      );
 
       mockPrismaService.conteudoCatequetico.findMany.mockResolvedValue([{ id: BigInt(3), titulo: 'Todos' }]);
       await expect(service.listarConteudos('1', USER_ROLES.COORDENADOR)).resolves.toEqual([

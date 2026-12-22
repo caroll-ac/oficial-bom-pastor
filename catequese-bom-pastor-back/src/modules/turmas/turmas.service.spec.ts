@@ -219,8 +219,16 @@ describe('TurmasService', () => {
       await expect(service.create(createDto, '1', USER_ROLES.ADMINISTRADOR)).rejects.toThrow(BadRequestException);
     });
 
-    it('should throw ForbiddenException for non-ADMINISTRADOR', async () => {
-      await expect(service.create(createDto, '1', USER_ROLES.COORDENADOR)).rejects.toThrow(ForbiddenException);
+    it('should allow COORDENADOR to create turma', async () => {
+      (prisma.etapaCatequetica.findUnique as jest.Mock).mockResolvedValue(mockEtapa);
+      (prisma.turma.create as jest.Mock).mockResolvedValue(mockTurma);
+
+      await expect(service.create(createDto, '1', USER_ROLES.COORDENADOR)).resolves.toBeDefined();
+    });
+
+    it('should throw ForbiddenException for SECRETARIA and RESPONSAVEL', async () => {
+      await expect(service.create(createDto, '1', USER_ROLES.SECRETARIA)).rejects.toThrow(ForbiddenException);
+      await expect(service.create(createDto, '1', USER_ROLES.RESPONSAVEL)).rejects.toThrow(ForbiddenException);
     });
 
     it('should throw ForbiddenException for CATEQUISTA', async () => {
@@ -272,8 +280,17 @@ describe('TurmasService', () => {
       await expect(service.update('999', updateDto, USER_ROLES.ADMINISTRADOR)).rejects.toThrow(NotFoundException);
     });
 
-    it('should throw ForbiddenException for non-ADMINISTRADOR', async () => {
-      await expect(service.update('1', updateDto, USER_ROLES.COORDENADOR)).rejects.toThrow(ForbiddenException);
+    it('should allow COORDENADOR to update turma', async () => {
+      (prisma.turma.findUnique as jest.Mock).mockResolvedValue(mockTurma);
+      (prisma.turma.update as jest.Mock).mockResolvedValue(mockTurma);
+
+      await expect(service.update('1', updateDto, USER_ROLES.COORDENADOR)).resolves.toBeDefined();
+    });
+
+    it('should throw ForbiddenException for CATEQUISTA, SECRETARIA and RESPONSAVEL', async () => {
+      await expect(service.update('1', updateDto, USER_ROLES.CATEQUISTA)).rejects.toThrow(ForbiddenException);
+      await expect(service.update('1', updateDto, USER_ROLES.SECRETARIA)).rejects.toThrow(ForbiddenException);
+      await expect(service.update('1', updateDto, USER_ROLES.RESPONSAVEL)).rejects.toThrow(ForbiddenException);
     });
 
     it('should use "local" field not "sala"', async () => {

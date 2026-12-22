@@ -1,6 +1,5 @@
 import { fetchWithAuth } from '@/lib/api';
 import { useState, useEffect } from 'react';
-import { useNavigate } from 'react-router-dom';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import {
   Select,
@@ -12,7 +11,8 @@ import {
 import { Button } from '@/components/ui/button';
 import { FrequenciaForm } from '@/components/frequencia';
 import { useFrequencia, type EncontroChamada } from '@/hooks/useFrequencia';
-import { AlertCircle, ArrowLeft } from 'lucide-react';
+import { AlertCircle } from 'lucide-react';
+import { DashboardShell } from '@/components/layout/DashboardShell';
 
 interface Turma {
   id: string;
@@ -30,7 +30,6 @@ interface Catequizando {
 type Encontro = EncontroChamada;
 
 export function RegistrarFrequenciaPage() {
-  const navigate = useNavigate();
   const { loading, error, encontros, registrarFrequencia, listarEncontros } = useFrequencia();
 
   const [turmas, setTurmas] = useState<Turma[]>([]);
@@ -104,16 +103,7 @@ export function RegistrarFrequenciaPage() {
   };
 
   return (
-    <div className="space-y-6">
-      <div className="flex items-center gap-2">
-        <Button variant="ghost" size="sm" onClick={() => navigate(-1)}>
-          <ArrowLeft className="h-4 w-4" />
-        </Button>
-        <div>
-          <h1 className="text-3xl font-bold">Registrar Frequência</h1>
-          <p className="text-gray-600 text-sm">Marque a presença dos catequizandos</p>
-        </div>
-      </div>
+    <DashboardShell title="Registrar frequência" description="Marque a presença dos catequizandos.">
 
       {error && (
         <Card className="border-red-200 bg-red-50">
@@ -194,6 +184,6 @@ export function RegistrarFrequenciaPage() {
           </CardContent>
         </Card>
       )}
-    </div>
+    </DashboardShell>
   );
 }

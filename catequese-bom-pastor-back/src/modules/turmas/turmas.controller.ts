@@ -29,8 +29,8 @@ export class TurmasController {
   }
 
   @Post()
-  @Roles(USER_ROLES.ADMINISTRADOR)
-  @ApiOperation({ summary: 'Criar turma (ADMIN only)' })
+  @Roles(USER_ROLES.ADMINISTRADOR, USER_ROLES.COORDENADOR)
+  @ApiOperation({ summary: 'Criar turma (Administrador e Coordenador)' })
   create(@Body() dto: CreateTurmaDto, @GetUser('id') userId: string, @GetUser('role') role: UserRole) {
     return this.turmasService.create(dto, userId, role);
   }
@@ -42,8 +42,8 @@ export class TurmasController {
   }
 
   @Patch(':id')
-  @Roles(USER_ROLES.ADMINISTRADOR)
-  @ApiOperation({ summary: 'Atualizar turma (ADMIN only)' })
+  @Roles(USER_ROLES.ADMINISTRADOR, USER_ROLES.COORDENADOR)
+  @ApiOperation({ summary: 'Atualizar turma (Administrador e Coordenador)' })
   update(@Param('id') id: string, @Body() dto: UpdateTurmaDto, @GetUser('role') role: UserRole) {
     return this.turmasService.update(id, dto, role);
   }

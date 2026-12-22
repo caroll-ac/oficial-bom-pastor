@@ -11,6 +11,8 @@ export interface EncontroCatequetico {
   observacoes?: string;
   turma?: {
     id: string;
+    /** Local cadastrado na turma: é a referência de local do encontro */
+    local?: string | null;
     nome: string;
     etapa?: {
       id: string;
@@ -40,8 +42,7 @@ export interface CriarEncontroInput {
   turmaId: string;
   data: string;
   tema: string;
-  conteudoId?: string;
-  local?: string;
+  conteudoId: string;
   observacoes?: string;
 }
 
@@ -49,7 +50,6 @@ export interface AtualizarEncontroInput {
   data?: string;
   tema?: string;
   conteudoId?: string;
-  local?: string;
   observacoes?: string;
 }
 
@@ -139,7 +139,10 @@ export const useEncontros = () => {
       });
 
       if (!response.ok) {
-        throw new Error(`Erro: ${response.status}`);
+        // Mostra o motivo devolvido pela API (ex.: conteúdo não liberado) em vez de só o código HTTP
+        const corpo = await response.json().catch(() => null);
+        const detalhe = Array.isArray(corpo?.message) ? corpo.message.join(' ') : corpo?.message;
+        throw new Error(typeof detalhe === 'string' ? detalhe : `Erro: ${response.status}`);
       }
 
       const data = await response.json();

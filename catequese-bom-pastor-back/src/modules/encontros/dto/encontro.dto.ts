@@ -1,4 +1,4 @@
-import { IsString, IsDateString, IsOptional, IsNumber } from 'class-validator';
+import { IsString, IsDateString, IsNotEmpty, IsOptional, IsNumber, Matches } from 'class-validator';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 
 export class CriarEncontroDto {
@@ -14,10 +14,11 @@ export class CriarEncontroDto {
   @IsString()
   tema: string;
 
-  @ApiPropertyOptional({ example: '1', description: 'ID do conteúdo catequético' })
-  @IsOptional()
-  @IsString()
-  conteudoId?: string;
+  @ApiProperty({ example: '1', description: 'ID do conteúdo catequético (obrigatório)' })
+  @IsNotEmpty({ message: 'Informe o conteúdo catequético' })
+  @IsString({ message: 'Conteúdo inválido' })
+  @Matches(/^[1-9]\d{0,18}$/, { message: 'Conteúdo inválido' })
+  conteudoId: string;
 
   @ApiPropertyOptional({ example: 'Discussão sobre princípios cristãos', description: 'Observações' })
   @IsOptional()

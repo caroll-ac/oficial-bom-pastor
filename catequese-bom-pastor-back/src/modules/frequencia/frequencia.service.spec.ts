@@ -327,6 +327,38 @@ describe('FrequenciaService', () => {
       );
     });
 
+    it('frequência do filho: ignora encontros cancelados, não conta chamada pendente e usa totais de todos os registros', async () => {
+      prisma.catequizando.findFirst.mockResolvedValue({ id: BigInt(12) });
+      prisma.catequizando.findUnique.mockResolvedValue({ id: BigInt(12), nome: 'Ana', turmaId: BigInt(4) });
+      prisma.frequencia.findMany.mockResolvedValue([]);
+      // total, presentes, ausentes, justificados (o total vem do banco, não da página)
+      prisma.frequencia.count
+        .mockResolvedValueOnce(8)
+        .mockResolvedValueOnce(6)
+        .mockResolvedValueOnce(1)
+        .mockResolvedValueOnce(1);
+
+      const resultado = await service.listarFrequenciaCatequizando('12', USER_ROLES.RESPONSAVEL, '7', undefined, 1, 0);
+
+      expect(resultado.catequizando).toMatchObject({ totalEncontros: 8, presentes: 6, ausentes: 1, justificados: 1, percentual: 75 });
+      const filtro = prisma.frequencia.findMany.mock.calls.at(-1)[0].where;
+      expect(JSON.stringify(filtro.encontro, (_k, v) => (typeof v === 'bigint' ? v.toString() : v))).toContain('[CANCELADO]');
+      expect(filtro.encontro.AND[0]).toEqual({ turmaId: BigInt(4) });
+      // Contagens por status usam o mesmo filtro de registros válidos
+      expect(prisma.frequencia.count.mock.calls.map((c: any[]) => c[0].where.status)).toEqual([undefined, 'PRESENTE', 'AUSENTE', 'JUSTIFICADO']);
+    });
+
+    it('sem registros válidos o percentual é 0 (chamada pendente não vira falta)', async () => {
+      prisma.catequizando.findFirst.mockResolvedValue({ id: BigInt(12) });
+      prisma.catequizando.findUnique.mockResolvedValue({ id: BigInt(12), nome: 'Ana', turmaId: BigInt(4) });
+      prisma.frequencia.findMany.mockResolvedValue([]);
+      prisma.frequencia.count.mockResolvedValue(0);
+
+      const resultado = await service.listarFrequenciaCatequizando('12', USER_ROLES.RESPONSAVEL, '7');
+
+      expect(resultado.catequizando).toMatchObject({ totalEncontros: 0, ausentes: 0, percentual: 0 });
+    });
+
     it('rejeita identificadores inválidos com 400 e limita a paginação', async () => {
       await expect(service.listarFrequenciaTurma('abc', USER_ROLES.COORDENADOR)).rejects.toThrow(
         'Identificador inválido.',

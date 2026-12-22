@@ -120,8 +120,8 @@ export class TurmasService {
   }
 
   async create(dto: CreateTurmaDto, createdById: string, userRole: UserRole) {
-    if (userRole !== USER_ROLES.ADMINISTRADOR) {
-      throw new ForbiddenException('Only admins can create turmas');
+    if (userRole !== USER_ROLES.ADMINISTRADOR && userRole !== USER_ROLES.COORDENADOR) {
+      throw new ForbiddenException('Only admins or coordinators can create turmas');
     }
 
     // Validar se etapa existe
@@ -151,8 +151,8 @@ export class TurmasService {
   }
 
   async update(id: string, dto: UpdateTurmaDto, userRole: UserRole) {
-    if (userRole !== USER_ROLES.ADMINISTRADOR) {
-      throw new ForbiddenException('Only admins can update turmas');
+    if (userRole !== USER_ROLES.ADMINISTRADOR && userRole !== USER_ROLES.COORDENADOR) {
+      throw new ForbiddenException('Only admins or coordinators can update turmas');
     }
 
     const turma = await this.prisma.turma.findUnique({

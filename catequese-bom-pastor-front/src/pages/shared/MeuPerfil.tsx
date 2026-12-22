@@ -1,18 +1,15 @@
 import { useEffect, useState } from "react";
-import { Link, useLocation } from "react-router-dom";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { SidebarNav } from "@/components/layout/SidebarNav";
-import { SidebarUser } from "@/components/layout/SidebarUser";
+import { DashboardShell } from "@/components/layout/DashboardShell";
 import { useAuth } from "@/contexts/AuthContext";
-import { usePersistentSidebar } from "@/hooks/usePersistentSidebar";
 import { useToast } from "@/hooks/use-toast";
 import { api } from "@/lib/api";
 import { API_ROUTES } from "@/lib/routes";
 import { ADMIN_NAV_ITEMS, CATECHIST_NAV_ITEMS, COORDENADOR_NAV_ITEMS, PARENT_NAV_ITEMS, SECRETARIA_NAV_ITEMS } from "@/lib/sidebarNavItems";
-import { Cross, Loader2, LogOut, Menu, Save } from "lucide-react";
+import { Loader2, Save } from "lucide-react";
 
 type ProfileData = {
   id: string;
@@ -26,9 +23,7 @@ type ProfileData = {
 const STRONG_PASSWORD = /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[^A-Za-z0-9]).{12,}$/;
 
 export default function MeuPerfil() {
-  const { role, logout, updateUserName } = useAuth();
-  const location = useLocation();
-  const { sidebarOpen, toggleSidebar, setSidebarOpen } = usePersistentSidebar();
+  const { role, updateUserName } = useAuth();
   const { toast } = useToast();
   const [profile, setProfile] = useState<ProfileData | null>(null);
   const [nome, setNome] = useState("");
@@ -133,49 +128,8 @@ export default function MeuPerfil() {
   };
 
   return (
-    <div className={`flex min-h-screen bg-background transition-[padding] duration-300 ${sidebarOpen ? "lg:pl-64" : "lg:pl-0"}`}>
-      <aside className={`fixed inset-y-0 left-0 z-50 w-64 transform border-r bg-card transition-transform duration-300 ${sidebarOpen ? "translate-x-0" : "-translate-x-full"}`}>
-        <div className="flex h-full flex-col">
-          <div className="flex h-16 items-center justify-between border-b px-4">
-            <Link to="/" className="flex items-center gap-2">
-              <div className="flex h-10 w-10 items-center justify-center rounded-full bg-primary">
-                <Cross className="h-5 w-5 text-primary-foreground" />
-              </div>
-              <span className="font-display text-lg font-semibold">Catequese</span>
-            </Link>
-            <Button variant="ghost" size="icon" onClick={toggleSidebar} aria-label="Fechar menu">
-              <Menu className="h-5 w-5" />
-            </Button>
-          </div>
-          <SidebarUser />
-          <SidebarNav items={navigationItems} pathname={location.pathname} />
-          <div className="border-t p-4">
-            <Button variant="nav" className="w-full justify-start text-destructive hover:bg-destructive/10 hover:text-destructive" onClick={logout}>
-              <LogOut className="mr-3 h-4 w-4" /> Sair
-            </Button>
-          </div>
-        </div>
-      </aside>
-
-      {sidebarOpen && <div className="fixed inset-0 z-40 bg-foreground/50 lg:hidden" onClick={() => setSidebarOpen(false)} />}
-
-      <div className="min-w-0 flex-1">
-        <header className="sticky top-0 z-30 border-b bg-card">
-          <div className="flex h-16 items-center gap-4 px-4">
-            <Button variant="ghost" size="icon" className={sidebarOpen ? "lg:hidden" : ""} onClick={toggleSidebar} aria-label="Abrir menu">
-              <Menu className="h-5 w-5" />
-            </Button>
-            <h1 className="font-semibold">Meu perfil</h1>
-          </div>
-        </header>
-
-        <main className="p-4 md:p-6 lg:p-8">
-          <div className="mx-auto max-w-3xl space-y-6">
-            <div>
-              <h2 className="text-2xl font-bold">Meu perfil</h2>
-              <p className="text-sm text-muted-foreground">Atualize seus dados e sua senha.</p>
-            </div>
-
+    <DashboardShell items={navigationItems} title="Meu perfil" description="Atualize seus dados e sua senha.">
+      <div className="mx-auto w-full max-w-3xl space-y-6">
             {loading ? (
               <div className="flex justify-center py-16"><Loader2 className="h-8 w-8 animate-spin text-primary" /></div>
             ) : profile ? (
@@ -233,9 +187,7 @@ export default function MeuPerfil() {
                 </div>
               </form>
             ) : <p role="alert" className="text-destructive">Não foi possível carregar o perfil. Recarregue a página para tentar novamente.</p>}
-          </div>
-        </main>
       </div>
-    </div>
+    </DashboardShell>
   );
 }

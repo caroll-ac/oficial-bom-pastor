@@ -11,7 +11,8 @@ import { USER_ROLES } from '../../common/constants/user-roles';
 import { PrismaService } from '../../common/prisma/prisma.service';
 import { DocumentUpload, validateDocumentUpload } from '../../common/storage/document-upload';
 import { S3StorageService } from '../../common/storage/s3-storage.service';
-import { ERRO_CONTEUDO_NAO_LIBERADO, EncontrosService } from '../encontros/encontros.service';
+import { filtroConteudoAcessivel } from '../conteudos/acesso-conteudo';
+import { ERRO_CONTEUDO_INCOMPATIVEL, ERRO_CONTEUDO_NAO_LIBERADO, EncontrosService } from '../encontros/encontros.service';
 import { StatusFrequencia } from '../frequencia/dto/frequencia.dto';
 import { FrequenciaService } from '../frequencia/frequencia.service';
 
@@ -78,23 +79,17 @@ export class AreaCatequistaService {
   }
 
   async materiais(usuario: string) {
-    const disponibilizacoes = await this.prisma.disponibilizacaoConteudo.findMany({
-      where: { ativo: true, catequista: { usuarioId: this.id(usuario) } },
+    const conteudos = await this.prisma.conteudoCatequetico.findMany({
+      where: filtroConteudoAcessivel(this.id(usuario)),
       select: {
-        conteudo: {
-          select: {
-            id: true,
-            titulo: true,
-            descricao: true,
-            materiais: { select: { id: true, titulo: true, categoria: true, arquivo: true } },
-          },
-        },
+        id: true,
+        titulo: true,
+        descricao: true,
+        materiais: { select: { id: true, titulo: true, categoria: true, arquivo: true } },
       },
-      orderBy: { id: 'asc' },
+      orderBy: { titulo: 'asc' },
     });
-    const conteudos = new Map<string, (typeof disponibilizacoes)[number]['conteudo']>();
-    for (const { conteudo } of disponibilizacoes) conteudos.set(conteudo.id.toString(), conteudo);
-    return [...conteudos.values()].map((conteudo) => ({
+    return conteudos.map((conteudo) => ({
       id: conteudo.id.toString(),
       titulo: conteudo.titulo,
       descricao: conteudo.descricao,
@@ -111,7 +106,7 @@ export class AreaCatequistaService {
     const registro = await this.prisma.materialApoio.findFirst({
       where: {
         id: this.id(material),
-        conteudo: { disponibilizacoes: { some: { ativo: true, catequista: { usuarioId: this.id(usuario) } } } },
+        conteudo: filtroConteudoAcessivel(this.id(usuario)),
       },
       select: { arquivo: true },
     });
@@ -126,21 +121,54 @@ export class AreaCatequistaService {
         titulo: true,
         descricao: true,
         disponibilizacoes: {
-          where: { ativo: true },
-          select: { catequista: { select: { id: true, usuario: { select: { nome: true } } } } },
+          select: { ativo: true, catequista: { select: { id: true, usuario: { select: { nome: true } } } } },
         },
+        materiais: { select: { id: true, titulo: true, categoria: true }, orderBy: { id: 'asc' } },
+        etapas: { select: { etapa: { select: { id: true, nome: true } } } },
       },
       orderBy: { titulo: 'asc' },
     });
-    return conteudos.map((item) => ({
-      id: item.id.toString(),
-      titulo: item.titulo,
-      descricao: item.descricao,
-      liberacoes: item.disponibilizacoes.map(({ catequista }) => ({
-        id: catequista.id.toString(),
-        nome: catequista.usuario.nome,
-      })),
-    }));
+    // Acesso automático: catequistas de turmas ativas das etapas do conteúdo (calculado, nunca gravado).
+    const etapaIds = [...new Set(conteudos.flatMap((c) => c.etapas.map(({ etapa }) => etapa.id)))];
+    const vinculos = etapaIds.length
+      ? await this.prisma.turmaCatequista.findMany({
+          where: { turma: { ativa: true, etapaId: { in: etapaIds } }, catequista: { usuario: { ativo: true } } },
+          select: { turma: { select: { etapaId: true } }, catequista: { select: { id: true, usuario: { select: { nome: true } } } } },
+        })
+      : [];
+    return conteudos.map((item) => {
+      const individuais = new Map<string, { id: string; nome: string; ativo: boolean }>();
+      for (const { ativo, catequista } of item.disponibilizacoes) {
+        const id = catequista.id.toString();
+        const atual = individuais.get(id);
+        individuais.set(id, { id, nome: catequista.usuario.nome, ativo: Boolean(atual?.ativo || ativo) });
+      }
+      const registros = [...individuais.values()];
+      const etapasDoConteudo = new Map(item.etapas.map(({ etapa }) => [etapa.id, etapa.nome]));
+      const automaticos = new Map<string, { id: string; nome: string; etapas: Set<string> }>();
+      for (const { turma, catequista } of vinculos) {
+        const nomeEtapa = etapasDoConteudo.get(turma.etapaId);
+        const id = catequista.id.toString();
+        if (!nomeEtapa || individuais.has(id)) continue;
+        const atual = automaticos.get(id) ?? { id, nome: catequista.usuario.nome, etapas: new Set<string>() };
+        atual.etapas.add(nomeEtapa);
+        automaticos.set(id, atual);
+      }
+      return {
+        id: item.id.toString(),
+        titulo: item.titulo,
+        descricao: item.descricao,
+        liberacoes: registros.filter((r) => r.ativo).map(({ id, nome }) => ({ id, nome })),
+        bloqueados: registros.filter((r) => !r.ativo).map(({ id, nome }) => ({ id, nome })),
+        automaticos: [...automaticos.values()].map(({ id, nome, etapas }) => ({ id, nome, etapas: [...etapas] })),
+        etapas: item.etapas.map(({ etapa }) => ({ id: etapa.id.toString(), nome: etapa.nome })),
+        materiais: item.materiais.map((material) => ({
+          id: material.id.toString(),
+          titulo: material.titulo,
+          categoria: material.categoria,
+        })),
+      };
+    });
   }
 
   async catequistas() {
@@ -299,6 +327,67 @@ export class AreaCatequistaService {
     );
   }
 
+  /**
+   * Revoga o acesso sem apagar nada. Liberação individual ativa vira inativa (histórico preservado);
+   * se o catequista só tinha acesso automático por etapa, grava um registro inativo como restrição explícita,
+   * que prevalece sobre o acesso automático. Idempotente.
+   */
+  async revogarConteudo(usuario: string, conteudo: string, catequista: string) {
+    const usuarioId = this.id(usuario),
+      conteudoId = this.id(conteudo),
+      catequistaId = this.id(catequista);
+    return this.prisma.$transaction(
+      async (tx) => {
+        const content = await tx.conteudoCatequetico.findUnique({ where: { id: conteudoId }, select: { id: true } });
+        if (!content) throw new NotFoundException('Conteúdo não encontrado.');
+        const { count } = await tx.disponibilizacaoConteudo.updateMany({
+          where: { conteudoId, catequistaId, ativo: true },
+          data: { ativo: false },
+        });
+        if (count > 0) return { revogado: true, alteradas: count, restringido: false };
+        const registro = await tx.disponibilizacaoConteudo.findFirst({
+          where: { conteudoId, catequistaId },
+          select: { id: true },
+        });
+        if (registro) return { revogado: true, alteradas: 0, restringido: false };
+        const automatico = await tx.conteudoCatequetico.findFirst({
+          where: {
+            id: conteudoId,
+            etapas: {
+              some: {
+                etapa: { turmas: { some: { ativa: true, catequistas: { some: { catequistaId } } } } },
+              },
+            },
+          },
+          select: { id: true },
+        });
+        if (!automatico) return { revogado: true, alteradas: 0, restringido: false };
+        await tx.disponibilizacaoConteudo.create({
+          data: { conteudoId, catequistaId, usuarioLiberadorId: usuarioId, ativo: false, observacao: 'Restrição individual' },
+        });
+        return { revogado: true, alteradas: 0, restringido: true };
+      },
+      { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
+    );
+  }
+
+  /** Substitui as etapas que recebem o conteúdo automaticamente (tabela de associação; não toca em liberações). */
+  async definirEtapasConteudo(conteudo: string, etapas: string[]) {
+    const conteudoId = this.id(conteudo);
+    const etapaIds = [...new Set(etapas.map((etapa) => this.id(etapa)))];
+    return this.prisma.$transaction(async (tx) => {
+      const content = await tx.conteudoCatequetico.findUnique({ where: { id: conteudoId }, select: { id: true } });
+      if (!content) throw new NotFoundException('Conteúdo não encontrado.');
+      const existentes = await tx.etapaCatequetica.count({ where: { id: { in: etapaIds } } });
+      if (existentes !== etapaIds.length) throw new NotFoundException('Etapa não encontrada.');
+      await tx.etapaConteudo.deleteMany({ where: { conteudoId } });
+      if (etapaIds.length) {
+        await tx.etapaConteudo.createMany({ data: etapaIds.map((etapaId) => ({ conteudoId, etapaId })) });
+      }
+      return { etapas: etapaIds.map((id) => id.toString()) };
+    });
+  }
+
   async adicionarMaterial(conteudo: string, dto: { titulo: string; categoria?: string }, upload: DocumentUpload) {
     const conteudoId = this.id(conteudo);
     const titulo = dto.titulo.trim();
@@ -443,7 +532,11 @@ export class AreaCatequistaService {
     } catch (error) {
       if (error instanceof ForbiddenException) {
         throw new NotFoundException(
-          error.message === ERRO_CONTEUDO_NAO_LIBERADO ? 'Conteúdo não liberado.' : 'Turma não encontrada.',
+          error.message === ERRO_CONTEUDO_NAO_LIBERADO
+            ? 'Conteúdo não liberado.'
+            : error.message === ERRO_CONTEUDO_INCOMPATIVEL
+              ? ERRO_CONTEUDO_INCOMPATIVEL
+              : 'Turma não encontrada.',
         );
       }
       throw error;

@@ -5,10 +5,13 @@ import { Button } from '@/components/ui/button';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { Badge } from '@/components/ui/badge';
 import { Progress } from '@/components/ui/progress';
-import { AlertCircle, ArrowLeft, Loader2, TrendingUp } from 'lucide-react';
+import { ArrowLeft, TrendingUp } from 'lucide-react';
 import { useAuth } from '@/contexts/AuthContext';
 import { useToast } from '@/hooks/use-toast';
 import { api } from '@/lib/api';
+import { DashboardShell } from '@/components/layout/DashboardShell';
+import { EmptyState, ErrorState, LoadingState } from '@/components/layout/PageStates';
+import { PARENT_NAV_ITEMS } from '@/lib/sidebarNavItems';
 
 interface FrequenciaRecord {
   id: string;
@@ -68,21 +71,15 @@ export function FrequenciaFilhoPage() {
       const data = freqData.data?.frequencias || freqData.frequencias || [];
       setFrequencias(data);
 
-      // Calcular estatísticas
-      const stats: FrequenciaStats = {
-        total: data.length,
-        presentes: data.filter((f: any) => f.status === 'PRESENTE').length,
-        ausentes: data.filter((f: any) => f.status === 'AUSENTE').length,
-        justificados: data.filter((f: any) => f.status === 'JUSTIFICADO').length,
-        percentualPresenca:
-          data.length > 0
-            ? Math.round(
-                (data.filter((f: any) => f.status === 'PRESENTE').length / data.length) * 100,
-              )
-            : 0,
-      };
-
-      setStats(stats);
+      // Totais e percentual vêm do backend (só encontros não cancelados; chamada pendente não conta como falta)
+      const resumo = freqData.catequizando ?? {};
+      setStats({
+        total: Number(resumo.totalEncontros ?? 0),
+        presentes: Number(resumo.presentes ?? 0),
+        ausentes: Number(resumo.ausentes ?? 0),
+        justificados: Number(resumo.justificados ?? 0),
+        percentualPresenca: Number(resumo.percentual ?? 0),
+      });
 
       // O nome do filho vem junto com a frequência (a rota já confere que o filho é do responsável)
       setNome(freqData.catequizando?.nome || 'Filho');
@@ -126,38 +123,22 @@ export function FrequenciaFilhoPage() {
   };
 
   return (
-    <div className="min-h-screen bg-gray-50 py-8 px-4">
-      <div className="max-w-7xl mx-auto">
-        <Button
-          variant="ghost"
-          size="sm"
-          onClick={() => navigate('/responsavel/filhos')}
-          className="mb-4"
-        >
+    <DashboardShell items={PARENT_NAV_ITEMS} title={`Frequência de ${nome || 'seu filho'}`} description="Acompanhe a frequência do seu filho nos encontros.">
+      <div>
+        <Button variant="ghost" size="sm" onClick={() => navigate('/pais')}>
           <ArrowLeft className="mr-2 h-4 w-4" />
-          Voltar
+          Voltar ao painel
         </Button>
-        <h1 className="text-3xl font-bold">Frequência de {nome}</h1>
-        <p className="mt-2 text-gray-600">
-          Acompanhe a frequência do seu filho nos encontros
-        </p>
       </div>
 
-      {error && (
-        <div className="mb-6 flex items-center gap-2 rounded-lg border border-red-200 bg-red-50 p-4 text-red-700">
-          <AlertCircle className="h-5 w-5" />
-          {error}
-        </div>
-      )}
+      {error && <ErrorState message={error} />}
 
       {loading ? (
-        <div className="flex items-center justify-center py-12">
-          <Loader2 className="h-6 w-6 animate-spin" />
-        </div>
+        <LoadingState label="Carregando frequência..." />
       ) : (
         <div className="grid gap-6">
           {/* Cards de Estatísticas */}
-          <div className="grid gap-4 md:grid-cols-5">
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
             <Card>
               <CardHeader className="pb-3">
                 <CardTitle className="text-sm font-medium">Total de Encontros</CardTitle>
@@ -223,10 +204,7 @@ export function FrequenciaFilhoPage() {
             </CardHeader>
             <CardContent>
               {frequencias.length === 0 ? (
-                <div className="flex items-center gap-2 rounded-lg border border-dashed p-6 text-muted-foreground">
-                  <AlertCircle className="h-5 w-5" />
-                  Nenhum encontro registrado
-                </div>
+                <EmptyState title="Nenhum encontro registrado" description="Assim que a chamada de um encontro for feita, a presença aparecerá aqui." />
               ) : (
                 <div className="overflow-x-auto">
                   <Table>
@@ -276,6 +254,6 @@ export function FrequenciaFilhoPage() {
           </Card>
       </div>
       )}
-    </div>
+    </DashboardShell>
   );
 }

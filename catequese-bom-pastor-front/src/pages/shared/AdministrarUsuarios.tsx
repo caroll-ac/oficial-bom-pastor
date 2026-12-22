@@ -1,90 +1,117 @@
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { Link, useLocation } from "react-router-dom";
+import { Plus, Search, Settings2, Users } from "lucide-react";
 import { DashboardShell } from "@/components/layout/DashboardShell";
+import { EmptyState, ErrorState, LoadingState, SuccessState } from "@/components/layout/PageStates";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import { api } from "@/lib/api";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { ADMIN_NAV_ITEMS } from "@/lib/sidebarNavItems";
+import { SELECT_CLASS } from "@/lib/turmasAdmin";
+import { USUARIOS_ADMIN_ROTA, listarUsuariosAdmin, rotuloPerfil, situacaoUsuario, type UsuarioAdmin } from "@/lib/usuariosAdmin";
 
-const equipe = ["ADMINISTRADOR", "COORDENADOR", "SECRETARIA", "CATEQUISTA"] as const;
-type Perfil = typeof equipe[number];
-type Usuario = { id: string; nome: string; email: string; telefone: string | null; ativo: boolean | null; primeiroAcesso: boolean; perfis: string[] };
-const base = "/api/administracao/usuarios";
+const POR_PAGINA = 10;
+const TODOS = "todos";
+const tomSituacao: Record<string, string> = {
+  Ativa: "border-emerald-300 bg-emerald-50 text-emerald-800",
+  "Primeiro acesso pendente": "border-amber-300 bg-amber-50 text-amber-800",
+  Inativa: "border-red-300 bg-red-50 text-red-800",
+};
 
 export default function AdministrarUsuarios() {
-  const [usuarios, setUsuarios] = useState<Usuario[]>([]);
-  const [nome, setNome] = useState("");
-  const [email, setEmail] = useState("");
-  const [telefone, setTelefone] = useState("");
-  const [perfis, setPerfis] = useState<Perfil[]>([]);
-  const [selecionado, setSelecionado] = useState("");
-  const [acessos, setAcessos] = useState<Perfil[]>([]);
-  const [ativo, setAtivo] = useState(true);
+  const location = useLocation();
+  const criado = (location.state as { criado?: { id: string; nome: string; mensagem: string; enviado: boolean } } | null)?.criado;
+  const [usuarios, setUsuarios] = useState<UsuarioAdmin[]>([]);
   const [loading, setLoading] = useState(true);
-  const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const [notice, setNotice] = useState("");
-  const load = useCallback(async () => {
-    const response = await api.get(base);
-    if (!response.ok) throw new Error(`Não foi possível carregar usuários (${response.status}).`);
-    setUsuarios(await response.json());
-  }, []);
+  const [busca, setBusca] = useState("");
+  const [perfil, setPerfil] = useState(TODOS);
+  const [pagina, setPagina] = useState(1);
+
   useEffect(() => {
-    void load().catch((err: unknown) => setError(err instanceof Error ? err.message : "Falha de conexão.")).finally(() => setLoading(false));
-  }, [load]);
-  function toggle(value: Perfil, setter: React.Dispatch<React.SetStateAction<Perfil[]>>) {
-    setter((items) => items.includes(value) ? items.filter((item) => item !== value) : [...items, value]);
-  }
-  async function save(path: string, method: "post" | "patch", data: object | undefined, success: (value: { emailEnviado?: boolean }) => string, reset: () => void) {
-    if (busy) return;
-    setBusy(true); setError(""); setNotice("");
-    try {
-      const response = await api[method](`${base}${path}`, data);
-      const payload = await response.json().catch(() => null);
-      if (!response.ok) throw new Error(typeof payload?.message === "string" ? payload.message : `Não foi possível salvar (${response.status}).`);
-      reset(); setNotice(success(payload ?? {}));
-      try { await load(); } catch { setError("Operação concluída, mas não foi possível atualizar a lista. Recarregue a página."); }
-    } catch (err) { setError(err instanceof Error ? err.message : "Falha de conexão."); }
-    finally { setBusy(false); }
-  }
-  const user = usuarios.find((item) => item.id === selecionado);
-  const message = (result: { emailEnviado?: boolean }) => result.emailEnviado ? "Convite enviado." : "O convite não foi enviado. Consulte os logs e tente reenviar.";
-  return <DashboardShell items={ADMIN_NAV_ITEMS} title="Usuários e perfis" description="Gerencie acessos da equipe e consulte contas existentes.">
-    {error && <p role="alert" className="text-destructive">{error}</p>}
-    {notice && <p role="status">{notice}</p>}
-    {loading ? <p role="status">Carregando...</p> : <>
-      <Card><CardHeader><CardTitle>Criar conta da equipe</CardTitle></CardHeader><CardContent>
-        <form className="space-y-3" onSubmit={(event) => {
-          event.preventDefault();
-          void save("", "post", { nome: nome.trim(), email: email.trim(), telefone, perfis }, message, () => { setNome(""); setEmail(""); setTelefone(""); setPerfis([]); });
-        }}>
-          <Label>Nome<Input required minLength={2} maxLength={150} value={nome} onChange={(e) => setNome(e.target.value)} /></Label>
-          <Label>E-mail<Input required type="email" maxLength={254} value={email} onChange={(e) => setEmail(e.target.value)} /></Label>
-          <Label>Telefone<Input maxLength={20} value={telefone} onChange={(e) => setTelefone(e.target.value)} /></Label>
-          <fieldset><legend>Perfis de equipe</legend>{equipe.map((perfil) => <label key={perfil} className="mr-4 inline-flex items-center gap-2"><input type="checkbox" checked={perfis.includes(perfil)} onChange={() => toggle(perfil, setPerfis)} />{perfil}</label>)}</fieldset>
-          <p className="text-sm text-muted-foreground">A senha é definida pelo convite de primeiro acesso. Contas de responsável continuam pelo fluxo de matrícula.</p>
-          <Button disabled={busy || perfis.length === 0}>Criar e enviar convite</Button>
-        </form>
-      </CardContent></Card>
-      <Card><CardHeader><CardTitle>Consultar e alterar acesso</CardTitle></CardHeader><CardContent className="space-y-3">
-        <Label>Usuário<select className="flex h-10 w-full rounded-md border bg-background px-3" value={selecionado} onChange={(event) => {
-          const id = event.target.value, item = usuarios.find((entry) => entry.id === id);
-          setSelecionado(id); setAtivo(item?.ativo === true); setAcessos(equipe.filter((perfil) => item?.perfis.includes(perfil)));
-        }}><option value="">Selecione</option>{usuarios.map((item) => <option key={item.id} value={item.id}>{item.nome} — {item.email} (#{item.id})</option>)}</select></Label>
-        {user && <>
-          <p>{user.email} · {user.primeiroAcesso ? "Primeiro acesso pendente" : "Conta já ativada"}</p>
-          {user.perfis.includes("RESPONSAVEL") && <p>O perfil RESPONSAVEL é mantido pelo fluxo de matrícula e não é alterado aqui.</p>}
-          <form className="space-y-3" onSubmit={(event) => {
-            event.preventDefault(); void save(`/${user.id}/acesso`, "patch", { ativo, perfis: acessos }, () => "Acesso atualizado.", () => {});
-          }}>
-            <label className="flex items-center gap-2"><input type="checkbox" checked={ativo} onChange={(e) => setAtivo(e.target.checked)} />Conta ativa</label>
-            <fieldset><legend>Perfis de equipe</legend>{equipe.map((perfil) => <label key={perfil} className="mr-4 inline-flex items-center gap-2"><input type="checkbox" checked={acessos.includes(perfil)} onChange={() => toggle(perfil, setAcessos)} />{perfil}</label>)}</fieldset>
-            <Button disabled={busy}>Salvar acesso</Button>
-          </form>
-          {user.primeiroAcesso && user.ativo && <Button variant="outline" disabled={busy} onClick={() => void save(`/${user.id}/convite`, "post", undefined, message, () => {})}>Reenviar convite</Button>}
-        </>}
-      </CardContent></Card>
+    let active = true;
+    listarUsuariosAdmin()
+      .then((lista) => active && setUsuarios(lista))
+      .catch((err: unknown) => active && setError(err instanceof Error ? err.message : "Falha de conexão."))
+      .finally(() => active && setLoading(false));
+    return () => { active = false; };
+  }, []);
+
+  const perfis = useMemo(() => [...new Set(usuarios.flatMap((u) => u.perfis))].sort((a, b) => rotuloPerfil(a).localeCompare(rotuloPerfil(b), "pt-BR")), [usuarios]);
+  const filtrados = useMemo(() => {
+    const termo = busca.trim().toLowerCase();
+    return usuarios.filter((u) => {
+      if (perfil !== TODOS && !u.perfis.includes(perfil)) return false;
+      return !termo || u.nome.toLowerCase().includes(termo) || u.email.toLowerCase().includes(termo);
+    });
+  }, [usuarios, busca, perfil]);
+
+  const totalPaginas = Math.max(1, Math.ceil(filtrados.length / POR_PAGINA));
+  const paginaAtual = Math.min(pagina, totalPaginas);
+  const visiveis = filtrados.slice((paginaAtual - 1) * POR_PAGINA, paginaAtual * POR_PAGINA);
+  const filtrando = busca.trim() !== "" || perfil !== TODOS;
+  const novo = <Button asChild><Link to={`${USUARIOS_ADMIN_ROTA}/novo`}><Plus /> Novo usuário</Link></Button>;
+  const gerenciarCriado = criado && <Button asChild size="sm" variant="outline"><Link to={`${USUARIOS_ADMIN_ROTA}/${criado.id}`}><Settings2 /> Gerenciar usuário</Link></Button>;
+
+  return <DashboardShell items={ADMIN_NAV_ITEMS} title="Usuários e perfis" description="Consulte as contas, cadastre a equipe e gerencie perfis e acessos.">
+    {criado && (criado.enviado
+      ? <SuccessState message={`Conta de ${criado.nome} criada. ${criado.mensagem}`} action={gerenciarCriado} />
+      : <div className="space-y-2"><ErrorState message={`Conta de ${criado.nome} criada. ${criado.mensagem}`} />{gerenciarCriado}</div>)}
+    {error && <ErrorState message={error} />}
+    {loading ? <LoadingState label="Carregando usuários..." /> : !error && <>
+      <div className="flex flex-wrap items-end gap-3">
+        <div className="relative min-w-[14rem] flex-1">
+          <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
+          <Input className="pl-9" type="search" placeholder="Buscar por nome ou e-mail" aria-label="Buscar usuários" value={busca} onChange={(e) => { setBusca(e.target.value); setPagina(1); }} />
+        </div>
+        <select className={`${SELECT_CLASS} sm:w-48`} aria-label="Filtrar por perfil" value={perfil} onChange={(e) => { setPerfil(e.target.value); setPagina(1); }}>
+          <option value={TODOS}>Todos os perfis</option>{perfis.map((p) => <option key={p} value={p}>{rotuloPerfil(p)}</option>)}
+        </select>
+        {novo}
+      </div>
+
+      {usuarios.length === 0 ? (
+        <EmptyState icon={Users} title="Nenhum usuário encontrado" description="Cadastre a primeira conta da equipe." action={novo} />
+      ) : filtrados.length === 0 ? (
+        <EmptyState icon={Search} title="Nenhum usuário encontrado" description="Nenhum usuário corresponde à busca ou ao filtro." action={filtrando ? <Button variant="outline" onClick={() => { setBusca(""); setPerfil(TODOS); }}>Limpar filtros</Button> : undefined} />
+      ) : (
+        <Card><CardContent className="p-0 sm:p-2">
+          <div className="overflow-x-auto">
+            <Table>
+              <TableHeader><TableRow>
+                <TableHead>Nome</TableHead>
+                <TableHead className="hidden sm:table-cell">E-mail</TableHead>
+                <TableHead>Perfis</TableHead>
+                <TableHead className="hidden md:table-cell">Situação</TableHead>
+                <TableHead className="text-right">Ações</TableHead>
+              </TableRow></TableHeader>
+              <TableBody>
+                {visiveis.map((u) => {
+                  const situacao = situacaoUsuario(u);
+                  return <TableRow key={u.id}>
+                    <TableCell className="font-medium"><Link className="text-primary hover:underline" to={`${USUARIOS_ADMIN_ROTA}/${u.id}`}>{u.nome}</Link><span className="block text-xs font-normal text-muted-foreground sm:hidden">{u.email}</span></TableCell>
+                    <TableCell className="hidden sm:table-cell">{u.email}</TableCell>
+                    <TableCell><div className="flex flex-wrap gap-1">{u.perfis.length ? u.perfis.map((p) => <Badge key={p} variant="secondary">{rotuloPerfil(p)}</Badge>) : "—"}</div></TableCell>
+                    <TableCell className="hidden md:table-cell"><Badge variant="outline" className={tomSituacao[situacao]}>{situacao}</Badge></TableCell>
+                    <TableCell className="text-right"><Button asChild size="sm" variant="outline"><Link to={`${USUARIOS_ADMIN_ROTA}/${u.id}`} aria-label={`Gerenciar usuário ${u.nome}`}><Settings2 /> <span className="hidden sm:inline">Gerenciar</span></Link></Button></TableCell>
+                  </TableRow>;
+                })}
+              </TableBody>
+            </Table>
+          </div>
+        </CardContent></Card>
+      )}
+
+      {filtrados.length > 0 && <div className="flex flex-wrap items-center justify-between gap-2 text-sm text-muted-foreground">
+        <span>{filtrados.length} usuário(s){filtrando ? " encontrado(s)" : ""}</span>
+        {totalPaginas > 1 && <div className="flex items-center gap-2">
+          <Button size="sm" variant="outline" disabled={paginaAtual === 1} onClick={() => setPagina(paginaAtual - 1)}>Anterior</Button>
+          <span>Página {paginaAtual} de {totalPaginas}</span>
+          <Button size="sm" variant="outline" disabled={paginaAtual === totalPaginas} onClick={() => setPagina(paginaAtual + 1)}>Próxima</Button>
+        </div>}
+      </div>}
     </>}
   </DashboardShell>;
 }

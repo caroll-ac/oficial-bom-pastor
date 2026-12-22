@@ -1,96 +1,100 @@
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { Link, useLocation } from "react-router-dom";
+import { BookOpen, Plus, Search, Settings2 } from "lucide-react";
 import { DashboardShell } from "@/components/layout/DashboardShell";
+import { EmptyState, ErrorState, LoadingState, SuccessState } from "@/components/layout/PageStates";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import { Textarea } from "@/components/ui/textarea";
-import { api } from "@/lib/api";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { useConteudosRota, listarConteudosAdmin, type ConteudoAdmin } from "@/lib/conteudosAdmin";
 import { ADMIN_NAV_ITEMS } from "@/lib/sidebarNavItems";
 
-type Teacher = { id: string; nome: string };
-type Content = { id: string; titulo: string; descricao: string | null; liberacoes: Teacher[] };
-const base = "/api/administracao/conteudos";
+const POR_PAGINA = 10;
+const resumo = (texto: string | null) => {
+  const limpo = (texto ?? "").trim();
+  return limpo.length > 100 ? `${limpo.slice(0, 100)}…` : limpo || "—";
+};
 
 export default function AdministrarConteudos() {
-  const [contents, setContents] = useState<Content[]>([]);
-  const [teachers, setTeachers] = useState<Teacher[]>([]);
-  const [title, setTitle] = useState("");
-  const [description, setDescription] = useState("");
-  const [contentId, setContentId] = useState("");
-  const [teacherId, setTeacherId] = useState("");
-  const [materialTitle, setMaterialTitle] = useState("");
-  const [category, setCategory] = useState("");
-  const [file, setFile] = useState<File | null>(null);
-  const [fileKey, setFileKey] = useState(0);
+  const rota = useConteudosRota();
+  const location = useLocation();
+  const criado = (location.state as { criado?: { id: string; titulo: string } } | null)?.criado;
+  const [conteudos, setConteudos] = useState<ConteudoAdmin[]>([]);
   const [loading, setLoading] = useState(true);
-  const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const [notice, setNotice] = useState("");
+  const [busca, setBusca] = useState("");
+  const [pagina, setPagina] = useState(1);
 
-  const load = useCallback(async () => {
-    const [contentResponse, teacherResponse] = await Promise.all([api.get(base), api.get(`${base}/catequistas`)]);
-    if (!contentResponse.ok || !teacherResponse.ok) throw new Error("Não foi possível carregar conteúdos e catequistas.");
-    const [nextContents, nextTeachers]: [Content[], Teacher[]] = await Promise.all([contentResponse.json(), teacherResponse.json()]);
-    setContents(nextContents); setTeachers(nextTeachers);
-  }, []);
   useEffect(() => {
-    void load().catch((err: unknown) => setError(err instanceof Error ? err.message : "Falha de conexão.")).finally(() => setLoading(false));
-  }, [load]);
+    let active = true;
+    listarConteudosAdmin()
+      .then((lista) => active && setConteudos(lista))
+      .catch((err: unknown) => active && setError(err instanceof Error ? err.message : "Falha de conexão."))
+      .finally(() => active && setLoading(false));
+    return () => { active = false; };
+  }, []);
 
-  async function save(path: string, value: object | FormData, message: string, reset: () => void) {
-    if (busy) return;
-    setBusy(true); setError(""); setNotice("");
-    try {
-      const response = await api.post(`${base}${path}`, value);
-      if (!response.ok) {
-        const body = await response.json().catch(() => null);
-        throw new Error(typeof body?.message === "string" ? body.message : `Não foi possível salvar (${response.status}).`);
-      }
-      reset(); setNotice(message);
-      try { await load(); } catch { setError("Alteração salva, mas não foi possível atualizar a lista. Recarregue a página."); }
-    } catch (err) { setError(err instanceof Error ? err.message : "Falha de conexão."); }
-    finally { setBusy(false); }
-  }
-  return <DashboardShell items={ADMIN_NAV_ITEMS} title="Conteúdos catequéticos" description="Cadastre conteúdos, adicione arquivos e libere acesso aos catequistas.">
-    {error && <p role="alert" className="text-destructive">{error}</p>}
-    {notice && <p role="status">{notice}</p>}
-    {loading ? <p role="status">Carregando...</p> : <>
-      <Card><CardHeader><CardTitle>Novo conteúdo</CardTitle></CardHeader><CardContent>
-        <form className="space-y-3" onSubmit={(event) => { event.preventDefault(); void save("", { titulo: title.trim(), descricao: description }, "Conteúdo cadastrado.", () => { setTitle(""); setDescription(""); }); }}>
-          <Label>Título<Input required maxLength={200} value={title} onChange={(e) => setTitle(e.target.value)} /></Label>
-          <Label>Descrição<Textarea maxLength={4000} value={description} onChange={(e) => setDescription(e.target.value)} /></Label>
-          <Button disabled={busy}>Cadastrar</Button>
-        </form>
-      </CardContent></Card>
-      <Card><CardHeader><CardTitle>Selecionar conteúdo</CardTitle></CardHeader><CardContent>
-        <select aria-label="Conteúdo" className="flex h-10 w-full rounded-md border bg-background px-3" value={contentId} onChange={(e) => setContentId(e.target.value)}>
-          <option value="">Selecione</option>{contents.map((item) => <option key={item.id} value={item.id}>{item.titulo}</option>)}
-        </select>
-        {contentId && <p className="mt-3">Liberado para: {contents.find((item) => item.id === contentId)?.liberacoes.map((item) => item.nome).join(", ") || "ninguém"}</p>}
-      </CardContent></Card>
-      {contentId && <>
-        <Card><CardHeader><CardTitle>Liberar para catequista</CardTitle></CardHeader><CardContent>
-          <form className="space-y-3" onSubmit={(event) => { event.preventDefault(); void save(`/${contentId}/liberacoes`, { catequistaId: teacherId }, "Conteúdo liberado.", () => setTeacherId("")); }}>
-            <Label>Catequista<select required className="flex h-10 w-full rounded-md border bg-background px-3" value={teacherId} onChange={(e) => setTeacherId(e.target.value)}>
-              <option value="">Selecione</option>{teachers.map((item) => <option key={item.id} value={item.id}>{item.nome}</option>)}
-            </select></Label><Button disabled={busy || !teachers.length}>Liberar</Button>
-          </form>
+  const filtrados = useMemo(() => {
+    const termo = busca.trim().toLowerCase();
+    if (!termo) return conteudos;
+    return conteudos.filter((c) => [c.titulo, c.descricao ?? "", ...c.liberacoes.map((l) => l.nome), ...(c.automaticos ?? []).map((l) => l.nome)].some((v) => v.toLowerCase().includes(termo)));
+  }, [conteudos, busca]);
+
+  const totalPaginas = Math.max(1, Math.ceil(filtrados.length / POR_PAGINA));
+  const paginaAtual = Math.min(pagina, totalPaginas);
+  const visiveis = filtrados.slice((paginaAtual - 1) * POR_PAGINA, paginaAtual * POR_PAGINA);
+  const novo = <Button asChild><Link to={`${rota}/novo`}><Plus /> Novo conteúdo</Link></Button>;
+
+  return <DashboardShell items={ADMIN_NAV_ITEMS} title="Conteúdos catequéticos" description="Consulte os conteúdos, cadastre novos e gerencie materiais e liberações para catequistas.">
+    {criado && <SuccessState message={`Conteúdo “${criado.titulo}” cadastrado com sucesso.`} action={<Button asChild size="sm" variant="outline"><Link to={`${rota}/${criado.id}`}><Settings2 /> Gerenciar conteúdo</Link></Button>} />}
+    {error && <ErrorState message={error} />}
+    {loading ? <LoadingState label="Carregando conteúdos..." /> : !error && <>
+      <div className="flex flex-wrap items-end gap-3">
+        <div className="relative min-w-[14rem] flex-1">
+          <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
+          <Input className="pl-9" type="search" placeholder="Buscar por título, descrição ou catequista" aria-label="Buscar conteúdos" value={busca} onChange={(e) => { setBusca(e.target.value); setPagina(1); }} />
+        </div>
+        {novo}
+      </div>
+
+      {conteudos.length === 0 ? (
+        <EmptyState icon={BookOpen} title="Nenhum conteúdo cadastrado" description="Cadastre o primeiro conteúdo para liberá-lo aos catequistas." action={novo} />
+      ) : filtrados.length === 0 ? (
+        <EmptyState icon={Search} title="Nenhum conteúdo encontrado" description="Nenhum conteúdo corresponde à busca." action={<Button variant="outline" onClick={() => setBusca("")}>Limpar busca</Button>} />
+      ) : (
+        <Card><CardContent className="p-0 sm:p-2">
+          <div className="overflow-x-auto">
+            <Table>
+              <TableHeader><TableRow>
+                <TableHead>Título</TableHead>
+                <TableHead className="hidden md:table-cell">Descrição</TableHead>
+                <TableHead className="text-center">Materiais</TableHead>
+                <TableHead className="hidden sm:table-cell">Catequistas autorizados</TableHead>
+                <TableHead className="text-right">Ações</TableHead>
+              </TableRow></TableHeader>
+              <TableBody>
+                {visiveis.map((c) => <TableRow key={c.id}>
+                  <TableCell className="font-medium"><Link className="text-primary hover:underline" to={`${rota}/${c.id}`}>{c.titulo}</Link></TableCell>
+                  <TableCell className="hidden md:table-cell">{resumo(c.descricao)}</TableCell>
+                  <TableCell className="text-center">{c.materiais ? c.materiais.length : "—"}</TableCell>
+                  <TableCell className="hidden sm:table-cell">{[c.liberacoes.map((l) => l.nome).join(", "), c.automaticos?.length ? `${c.automaticos.length} por etapa` : ""].filter(Boolean).join(" + ") || "Ninguém"}</TableCell>
+                  <TableCell className="text-right"><Button asChild size="sm" variant="outline"><Link to={`${rota}/${c.id}`} aria-label={`Gerenciar conteúdo ${c.titulo}`}><Settings2 /> <span className="hidden sm:inline">Gerenciar</span></Link></Button></TableCell>
+                </TableRow>)}
+              </TableBody>
+            </Table>
+          </div>
         </CardContent></Card>
-        <Card><CardHeader><CardTitle>Adicionar material de apoio</CardTitle></CardHeader><CardContent>
-          <form className="space-y-3" onSubmit={(event) => {
-            event.preventDefault();
-            if (!file) { setError("Selecione um arquivo."); return; }
-            const form = new FormData(); form.append("titulo", materialTitle.trim()); form.append("categoria", category); form.append("arquivo", file);
-            void save(`/${contentId}/materiais`, form, "Material enviado.", () => { setMaterialTitle(""); setCategory(""); setFile(null); setFileKey((current) => current + 1); });
-          }}>
-            <Label>Título<Input required maxLength={200} value={materialTitle} onChange={(e) => setMaterialTitle(e.target.value)} /></Label>
-            <Label>Categoria<Input maxLength={100} value={category} onChange={(e) => setCategory(e.target.value)} /></Label>
-            <Label>Arquivo (PDF, JPG, PNG ou WEBP; até 5 MB)<Input key={fileKey} required type="file" accept=".pdf,.jpg,.jpeg,.png,.webp" onChange={(e) => setFile(e.target.files?.[0] ?? null)} /></Label>
-            <Button disabled={busy}>Enviar material</Button>
-          </form>
-        </CardContent></Card>
-      </>}
+      )}
+
+      {filtrados.length > 0 && <div className="flex flex-wrap items-center justify-between gap-2 text-sm text-muted-foreground">
+        <span>{filtrados.length} conteúdo(s)</span>
+        {totalPaginas > 1 && <div className="flex items-center gap-2">
+          <Button size="sm" variant="outline" disabled={paginaAtual === 1} onClick={() => setPagina(paginaAtual - 1)}>Anterior</Button>
+          <span>Página {paginaAtual} de {totalPaginas}</span>
+          <Button size="sm" variant="outline" disabled={paginaAtual === totalPaginas} onClick={() => setPagina(paginaAtual + 1)}>Próxima</Button>
+        </div>}
+      </div>}
     </>}
   </DashboardShell>;
 }

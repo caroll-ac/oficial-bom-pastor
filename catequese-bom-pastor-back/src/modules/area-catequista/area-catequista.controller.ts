@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Param, Post, Put, UploadedFile, UseInterceptors } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Param, Post, Put, UploadedFile, UseInterceptors } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { Type } from 'class-transformer';
 import {
@@ -64,6 +64,10 @@ class LiberacaoDto {
   @IsString() @Matches(/^[1-9]\d{0,18}$/) catequistaId: string;
 }
 
+class EtapasConteudoDto {
+  @IsArray() @ArrayMaxSize(50) @IsString({ each: true }) @Matches(/^[1-9]\d{0,18}$/, { each: true }) etapaIds: string[];
+}
+
 class MaterialDto {
   @IsString() @IsNotEmpty() @MaxLength(200) titulo: string;
   @IsOptional() @IsString() @MaxLength(100) categoria?: string;
@@ -124,8 +128,9 @@ export class AreaCatequistaController {
   }
 }
 
+// Gestão de conteúdos: Administrador e Coordenador. Este controller não expõe exclusão de conteúdos nem de materiais.
 @Controller('administracao/conteudos')
-@Roles(USER_ROLES.ADMINISTRADOR)
+@Roles(USER_ROLES.ADMINISTRADOR, USER_ROLES.COORDENADOR)
 export class AdministracaoConteudoController {
   constructor(private readonly service: AreaCatequistaService) {}
   @Get() listar() {
@@ -145,6 +150,18 @@ export class AdministracaoConteudoController {
     return this.service.liberarConteudo(usuarioId, id, dto.catequistaId);
   }
 
+  @Delete(':id/liberacoes/:catequistaId') revogar(
+    @GetUser('id') usuarioId: string,
+    @Param('id') id: string,
+    @Param('catequistaId') catequistaId: string,
+  ) {
+    return this.service.revogarConteudo(usuarioId, id, catequistaId);
+  }
+
+  @Put(':id/etapas') etapas(@Param('id') id: string, @Body() dto: EtapasConteudoDto) {
+    return this.service.definirEtapasConteudo(id, dto.etapaIds);
+  }
+
   @Post(':id/materiais')
   @UseInterceptors(FileInterceptor('arquivo', { limits: { fileSize: MAX_DOCUMENT_SIZE + 1, files: 1 } }))
   material(@Param('id') id: string, @Body() dto: MaterialDto, @UploadedFile() arquivo: DocumentUpload) {
@@ -152,8 +169,9 @@ export class AdministracaoConteudoController {
   }
 }
 
+// Gestão operacional de turmas: Administrador e Coordenador (nada destrutivo neste controller).
 @Controller('administracao/turmas')
-@Roles(USER_ROLES.ADMINISTRADOR)
+@Roles(USER_ROLES.ADMINISTRADOR, USER_ROLES.COORDENADOR)
 export class AdministracaoTurmaController {
   constructor(private readonly service: AreaCatequistaService) {}
   @Get() listar() {
@@ -161,6 +179,9 @@ export class AdministracaoTurmaController {
   }
   @Get('etapas') etapas() {
     return this.service.etapas();
+  }
+  @Get('catequistas') catequistas() {
+    return this.service.catequistas();
   }
   @Get('catequizandos-disponiveis') catequizandos() {
     return this.service.catequizandosDisponiveis();

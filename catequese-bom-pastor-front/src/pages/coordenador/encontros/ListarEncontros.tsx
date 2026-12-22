@@ -17,7 +17,8 @@ import {
   EncontroFilters,
 } from '@/components/encontros';
 import { useEncontros, CriarEncontroInput } from '@/hooks/useEncontros';
-import { AlertCircle, ArrowLeft, Plus } from 'lucide-react';
+import { AlertCircle, Plus } from 'lucide-react';
+import { DashboardShell } from '@/components/layout/DashboardShell';
 
 export function CoordenadorEncontrosPage() {
   const navigate = useNavigate();
@@ -116,19 +117,8 @@ export function CoordenadorEncontrosPage() {
   };
 
   return (
-    <div className="container mx-auto py-8">
-      <div className="flex items-center justify-between mb-6">
-        <div className="flex items-center gap-4">
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={() => navigate(ehCatequista ? '/catequista' : '/coordenador/matriculas')}
-          >
-            <ArrowLeft className="w-4 h-4 mr-2" />
-            Voltar
-          </Button>
-          <h1 className="text-3xl font-bold">Encontros Catequéticos</h1>
-        </div>
+    <DashboardShell title="Encontros" description="Crie, consulte e gerencie os encontros catequéticos.">
+      <div className="flex justify-end">
         <Button onClick={() => setShowDialog(true)}>
           <Plus className="w-4 h-4 mr-2" />
           Novo Encontro
@@ -194,6 +184,6 @@ export function CoordenadorEncontrosPage() {
           />
         </DialogContent>
       </Dialog>
-    </div>
+    </DashboardShell>
   );
 }

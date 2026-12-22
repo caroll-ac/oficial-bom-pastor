@@ -10,7 +10,7 @@ import { PrismaService } from '../../common/prisma/prisma.service';
 import { RegistrarFrequenciaDto, AtualizarFrequenciaDto, StatusFrequencia } from './dto/frequencia.dto';
 import { USER_ROLES, UserRole } from '../../common/constants/user-roles';
 import { parseId } from '../../common/utils/parse-id';
-import { PREFIXO_CANCELADO, estaCancelado, resumoChamada } from './chamada';
+import { ENCONTRO_NAO_CANCELADO, PREFIXO_CANCELADO, estaCancelado, resumoChamada } from './chamada';
 
 const toId = parseId;
 
@@ -386,17 +386,14 @@ export class FrequenciaService {
       throw new NotFoundException('Catequizando não encontrado');
     }
 
+    // Somente registros válidos: encontros cancelados não contam. Chamada pendente = sem registro (nunca vira ausência).
+    const filtroTurma = turmaId ? { turmaId: toId(turmaId) } : catequizando.turmaId ? { turmaId: catequizando.turmaId } : {};
     const where: any = {
       catequizandoId: id,
+      encontro: { AND: [filtroTurma, ENCONTRO_NAO_CANCELADO] },
     };
 
-    if (turmaId) {
-      where.encontro = { turmaId: toId(turmaId) };
-    } else if (catequizando.turmaId) {
-      where.encontro = { turmaId: catequizando.turmaId };
-    }
-
-    const [frequencias, total] = await Promise.all([
+    const [frequencias, total, presentes, ausentes, justificados] = await Promise.all([
       this.prisma.frequencia.findMany({
         where,
         include: {
@@ -408,11 +405,12 @@ export class FrequenciaService {
         skip,
       }),
       this.prisma.frequencia.count({ where }),
+      // Totais sobre TODOS os registros válidos, não só sobre a página devolvida.
+      this.prisma.frequencia.count({ where: { ...where, status: StatusFrequencia.PRESENTE } }),
+      this.prisma.frequencia.count({ where: { ...where, status: StatusFrequencia.AUSENTE } }),
+      this.prisma.frequencia.count({ where: { ...where, status: StatusFrequencia.JUSTIFICADO } }),
     ]);
 
-    const presentes = frequencias.filter((f) => f.status === StatusFrequencia.PRESENTE).length;
-    const ausentes = frequencias.filter((f) => f.status === StatusFrequencia.AUSENTE).length;
-    const justificados = frequencias.filter((f) => f.status === StatusFrequencia.JUSTIFICADO).length;
     const percentual = total > 0 ? Math.round((presentes / total) * 100) : 0;
 
     return {
