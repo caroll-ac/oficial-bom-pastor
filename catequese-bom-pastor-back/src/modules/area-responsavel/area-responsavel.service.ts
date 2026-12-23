@@ -47,12 +47,16 @@ export class AreaResponsavelService {
   private contatosWhere(usuario: UsuarioAutenticado): Prisma.UsuarioWhereInput {
     const id = this.id(usuario.id);
     const criterios: Prisma.UsuarioWhereInput[] = [];
-    if (usuario.perfis.includes(USER_ROLES.ADMINISTRADOR)) {
+    // Coordenação escreve para responsáveis e catequistas como a administração; os contatos dos demais perfis não mudam.
+    if (usuario.perfis.includes(USER_ROLES.ADMINISTRADOR) || usuario.perfis.includes(USER_ROLES.COORDENADOR)) {
       criterios.push({
         perfis: { some: { perfil: { nome: { in: [USER_ROLES.RESPONSAVEL, USER_ROLES.CATEQUISTA] } } } },
       });
     } else {
-      criterios.push({ perfis: { some: { perfil: { nome: USER_ROLES.ADMINISTRADOR } } } });
+      // Responsável e catequista alcançam a administração e a coordenação (e continuam sem acesso a outros perfis).
+      criterios.push({
+        perfis: { some: { perfil: { nome: { in: [USER_ROLES.ADMINISTRADOR, USER_ROLES.COORDENADOR] } } } },
+      });
       if (usuario.perfis.includes(USER_ROLES.RESPONSAVEL)) {
         criterios.push({
           perfis: { some: { perfil: { nome: USER_ROLES.CATEQUISTA } } },

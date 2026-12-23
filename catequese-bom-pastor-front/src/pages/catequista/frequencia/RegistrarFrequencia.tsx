@@ -12,6 +12,7 @@ import { Button } from '@/components/ui/button';
 import { FrequenciaForm } from '@/components/frequencia';
 import { useFrequencia, type EncontroChamada } from '@/hooks/useFrequencia';
 import { AlertCircle } from 'lucide-react';
+import { Link } from 'react-router-dom';
 import { DashboardShell } from '@/components/layout/DashboardShell';
 
 interface Turma {
@@ -49,6 +50,8 @@ export function RegistrarFrequenciaPage() {
     } else {
       setCatequizandos([]);
     }
+    // as funções dependem apenas de turmaId e turmas
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [turmaId, turmas]);
 
   const carregarTurmas = async () => {
@@ -141,7 +144,7 @@ export function RegistrarFrequenciaPage() {
               <Select
                 value={encontroSelecionado?.id || ''}
                 onValueChange={(id) => {
-                  const encontro = encontros.find((e: any) => e.id === id);
+                  const encontro = encontros.find((e) => e.id === id);
                   setEncontroSelecionado(encontro || null);
                 }}
               >
@@ -149,7 +152,7 @@ export function RegistrarFrequenciaPage() {
                   <SelectValue placeholder="Selecione um encontro" />
                 </SelectTrigger>
                 <SelectContent>
-                  {encontros.map((encontro: any) => (
+                  {encontros.map((encontro) => (
                     <SelectItem key={encontro.id} value={encontro.id}>
                       {new Date(encontro.data).toLocaleDateString('pt-BR')} - {encontro.tema || encontro.conteudo?.titulo || 'Sem tema'} ({rotuloChamada(encontro)})
                     </SelectItem>
@@ -180,7 +183,8 @@ export function RegistrarFrequenciaPage() {
         <Card className="border-yellow-200 bg-yellow-50">
           <CardContent className="pt-6 text-yellow-800 flex items-center gap-2">
             <AlertCircle className="h-5 w-5" />
-            Nenhum encontro disponível para esta turma
+            Nenhum encontro disponível para esta turma.{' '}
+            <Link to="/catequista/encontros" className="font-medium underline">Criar encontro</Link>
           </CardContent>
         </Card>
       )}

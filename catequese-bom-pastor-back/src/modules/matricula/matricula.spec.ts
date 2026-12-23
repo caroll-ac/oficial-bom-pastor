@@ -31,7 +31,8 @@ describe('Matrícula MVP', () => {
     matriculaDecisao: { create: jest.fn() },
     usuario: { findMany: jest.fn(), create: jest.fn() },
     perfil: { findUnique: jest.fn() },
-    catequizando: { findFirst: jest.fn(), create: jest.fn() },
+    catequizando: { findFirst: jest.fn(), create: jest.fn(), update: jest.fn() },
+    turma: { findUnique: jest.fn() },
     $queryRaw: jest.fn(),
     $transaction: jest.fn(),
   };
@@ -939,5 +940,99 @@ describe('Matrícula MVP', () => {
     delete withoutObservacao.observacao;
     await enviarMultipart(withoutObservacao).expect(201);
     expect(prisma.matricula.create.mock.calls[0][0].data.observacao).toBeNull();
+  });
+  describe('PATCH /api/matriculas/:id/etapa', () => {
+    const url = '/api/matriculas/10/etapa';
+    const corpo = { etapaId: '2', turmaId: '5', motivo: 'Etapa informada incorretamente na matrícula.' };
+    const enviar = (perfil: UserRole, body: unknown) =>
+      request(app.getHttpServer())
+        .patch(url)
+        .set('Authorization', auth([perfil], '7'))
+        .send(body as object);
+    const matriculaBase = (catequizando: { id: bigint; turmaId: bigint | null } | null) => ({
+      id: 10n,
+      etapaId: 1n,
+      etapa: { nome: 'Primeira Eucaristia' },
+      catequizando,
+    });
+    beforeEach(() => {
+      prisma.etapaCatequetica.findFirst.mockResolvedValue({ id: 2n, nome: 'Crisma' });
+      prisma.turma.findUnique.mockResolvedValue({ id: 5n, nome: 'Crisma A', ativa: true, etapaId: 2n });
+      prisma.matricula.update.mockResolvedValue({});
+      prisma.catequizando.update.mockResolvedValue({});
+      prisma.matriculaDecisao.create.mockResolvedValue({});
+    });
+
+    it('exige autenticação e restringe a Administrador e Coordenador', async () => {
+      await request(app.getHttpServer()).patch(url).send(corpo).expect(401);
+      for (const perfil of [USER_ROLES.RESPONSAVEL, USER_ROLES.SECRETARIA, USER_ROLES.CATEQUISTA]) {
+        await enviar(perfil, corpo).expect(403);
+      }
+      expect(prisma.$transaction).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['sem motivo', { etapaId: '2' }],
+      ['etapa inválida', { etapaId: 'x', motivo: 'Motivo válido' }],
+      ['campo extra', { etapaId: '2', motivo: 'Motivo válido', extra: 1 }],
+    ])('rejeita corpo inválido: %s', async (_nome, body) => {
+      await enviar(USER_ROLES.COORDENADOR, body).expect(400);
+      expect(prisma.$transaction).not.toHaveBeenCalled();
+    });
+
+    it('troca etapa e turma juntas e registra o motivo (Coordenador e Administrador)', async () => {
+      for (const perfil of [USER_ROLES.COORDENADOR, USER_ROLES.ADMINISTRADOR]) {
+        prisma.matricula.findUnique.mockResolvedValue(matriculaBase({ id: 3n, turmaId: 4n }));
+        const resposta = await enviar(perfil, corpo).expect(200);
+        expect(resposta.body).toEqual({
+          matriculaId: '10',
+          etapa: { id: '2', nome: 'Crisma' },
+          turma: { id: '5', nome: 'Crisma A' },
+        });
+      }
+      expect(prisma.catequizando.update).toHaveBeenCalledWith({ where: { id: 3n }, data: { turmaId: 5n } });
+      expect(prisma.matricula.update).toHaveBeenCalledWith({ where: { id: 10n }, data: { etapaId: 2n } });
+      expect(prisma.matriculaDecisao.create).toHaveBeenCalledWith({
+        data: expect.objectContaining({
+          matriculaId: 10n,
+          usuarioId: 7n,
+          resultado: 'CORRECAO_ETAPA',
+          parecer: expect.stringContaining('Motivo: Etapa informada incorretamente na matrícula.'),
+        }),
+      });
+    });
+
+    it('sem turma, altera só a etapa da matrícula', async () => {
+      prisma.matricula.findUnique.mockResolvedValue(matriculaBase({ id: 3n, turmaId: null }));
+      const resposta = await enviar(USER_ROLES.COORDENADOR, { etapaId: '2', motivo: 'Etapa errada' }).expect(200);
+      expect(resposta.body.turma).toBeNull();
+      expect(prisma.catequizando.update).not.toHaveBeenCalled();
+      expect(prisma.matricula.update).toHaveBeenCalledWith({ where: { id: 10n }, data: { etapaId: 2n } });
+    });
+
+    it('em turma, exige turma da nova etapa e não altera nada quando é incompatível', async () => {
+      prisma.matricula.findUnique.mockResolvedValue(matriculaBase({ id: 3n, turmaId: 4n }));
+      await enviar(USER_ROLES.COORDENADOR, { etapaId: '2', motivo: 'Etapa errada' }).expect(400);
+      prisma.turma.findUnique.mockResolvedValue({ id: 5n, nome: 'Outra', ativa: true, etapaId: 1n });
+      await enviar(USER_ROLES.COORDENADOR, corpo).expect(400);
+      prisma.turma.findUnique.mockResolvedValue({ id: 5n, nome: 'Inativa', ativa: false, etapaId: 2n });
+      await enviar(USER_ROLES.COORDENADOR, corpo).expect(400);
+      expect(prisma.catequizando.update).not.toHaveBeenCalled();
+      expect(prisma.matricula.update).not.toHaveBeenCalled();
+      expect(prisma.matriculaDecisao.create).not.toHaveBeenCalled();
+    });
+
+    it('recusa etapa igual, etapa inativa, matrícula inexistente e turma sem catequizando', async () => {
+      prisma.matricula.findUnique.mockResolvedValue(matriculaBase(null));
+      await enviar(USER_ROLES.COORDENADOR, corpo).expect(400);
+      prisma.matricula.findUnique.mockResolvedValue({ ...matriculaBase(null), etapaId: 2n });
+      await enviar(USER_ROLES.COORDENADOR, { etapaId: '2', motivo: 'Etapa errada' }).expect(400);
+      prisma.etapaCatequetica.findFirst.mockResolvedValue(null);
+      prisma.matricula.findUnique.mockResolvedValue(matriculaBase(null));
+      await enviar(USER_ROLES.COORDENADOR, { etapaId: '2', motivo: 'Etapa errada' }).expect(400);
+      prisma.matricula.findUnique.mockResolvedValue(null);
+      await enviar(USER_ROLES.COORDENADOR, { etapaId: '2', motivo: 'Etapa errada' }).expect(404);
+      expect(prisma.matricula.update).not.toHaveBeenCalled();
+    });
   });
 });

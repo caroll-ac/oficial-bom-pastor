@@ -204,7 +204,7 @@ export default function CatechistOverview() {
                     })}
                   </div>
                 ) : <p className="py-8 text-center text-sm text-muted-foreground">Nenhuma chamada salva ainda.</p>}
-                <Button variant="outline" className="mt-3 w-full" asChild><Link to="/catequista/chamada">Abrir chamada</Link></Button>
+                <Button variant="outline" className="mt-3 w-full" asChild><Link to="/catequista/registrar-frequencia">Abrir chamada</Link></Button>
               </CardContent>
             </Card>
           </div>

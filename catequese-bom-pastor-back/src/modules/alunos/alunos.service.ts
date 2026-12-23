@@ -10,8 +10,15 @@ import { parseId } from '../../common/utils/parse-id';
 import { PrismaService } from '../../common/prisma/prisma.service';
 import { CreateCatequizandoDto, UpdateCatequizandoDto } from './dto/aluno.dto';
 import { UpdateCatequizandoDocumentoDto } from './dto/aluno-documento.dto';
+import { DesvincularTurmaDto } from './dto/desvincular-turma.dto';
 import { USER_ROLES, UserRole } from '../../common/constants/user-roles';
 import { DocumentoService } from '../documento/documento.service';
+
+export interface FiltrosCatequizandos {
+  busca?: string;
+  etapaId?: string;
+  situacao?: string;
+}
 
 @Injectable()
 export class CatequizandosService {
@@ -41,7 +48,7 @@ export class CatequizandosService {
         etapa: { select: { id: true, nome: true } },
       },
     },
-    matricula: { select: { etapa: { select: { id: true, nome: true } } } },
+    matricula: { select: { id: true, status: true, etapa: { select: { id: true, nome: true } } } },
     responsavel: { select: { id: true, usuario: { select: { nome: true, email: true, telefone: true } } } },
   } satisfies Prisma.CatequizandoInclude;
 
@@ -49,14 +56,20 @@ export class CatequizandosService {
     T extends {
       responsavel: { id: bigint; usuario: { nome: string; email: string; telefone: string | null } };
       turma: { etapa: { id: bigint; nome: string } } | null;
-      matricula: { etapa: { id: bigint; nome: string } } | null;
+      matricula: { id: bigint; status: string; etapa: { id: bigint; nome: string } } | null;
     },
   >(c: T) {
     const { usuario, ...resto } = c.responsavel;
     const { matricula, ...base } = c;
     // Etapa de referência: a da turma atual; sem turma, a da matrícula (é ela que define as turmas compatíveis).
     const etapa = c.turma?.etapa ?? matricula?.etapa ?? null;
-    return { ...base, etapa, responsavel: { ...resto, ...usuario } };
+    return {
+      ...base,
+      etapa,
+      matriculaId: matricula?.id ?? null,
+      situacaoMatricula: matricula?.status ?? null,
+      responsavel: { ...resto, ...usuario },
+    };
   }
 
   async findAll(
@@ -67,6 +80,7 @@ export class CatequizandosService {
     limit: number = 20,
     offset: number = 0,
     semTurma?: boolean,
+    filtrosExtras: FiltrosCatequizandos = {},
   ) {
     const filtros: Prisma.CatequizandoWhereInput[] = [];
     const escopo = this.escopo(userId, userRole);
@@ -74,6 +88,16 @@ export class CatequizandosService {
 
     if (semTurma) filtros.push({ turmaId: null });
     else if (turmaId) filtros.push({ turmaId: parseId(turmaId, 'Identificador da turma inválido.') });
+
+    // Filtros opcionais da listagem administrativa (busca por nome, etapa de referência e situação da matrícula).
+    const busca = filtrosExtras.busca?.trim();
+    if (busca) filtros.push({ nome: { contains: busca.slice(0, 100), mode: 'insensitive' } });
+    if (filtrosExtras.etapaId) {
+      const etapaId = parseId(filtrosExtras.etapaId, 'Identificador da etapa inválido.');
+      // mesma etapa de referência exibida: a da turma atual; sem turma, a da matrícula
+      filtros.push({ OR: [{ turma: { etapaId } }, { turmaId: null, matricula: { etapaId } }] });
+    }
+    if (filtrosExtras.situacao) filtros.push({ matricula: { status: filtrosExtras.situacao.slice(0, 40) } });
 
     // Responsável só enxerga os próprios filhos: o filtro por responsavelId só vale para os demais perfis.
     if (responsavelId && responsavelId !== 'me' && userRole !== USER_ROLES.RESPONSAVEL) {
@@ -249,21 +273,22 @@ export class CatequizandosService {
       throw new NotFoundException('Catequizando não encontrado');
     }
 
-    let destinoId: bigint | null = null;
-    if (turmaId !== null && turmaId !== undefined) {
-      destinoId = parseId(turmaId, 'Identificador da turma inválido.');
-      const destino = await this.prisma.turma.findUnique({
-        where: { id: destinoId },
-        select: { id: true, ativa: true, etapaId: true },
-      });
-      if (!destino) throw new NotFoundException('Turma não encontrada');
-      if (destino.ativa === false) throw new BadRequestException('A turma de destino está inativa');
+    // Tirar o catequizando da turma exige justificativa e fica registrado: use desvincularTurma.
+    if (turmaId === null || turmaId === undefined) {
+      throw new BadRequestException('Para deixar o catequizando sem turma, use a desvinculação com justificativa.');
+    }
+    const destinoId = parseId(turmaId, 'Identificador da turma inválido.');
+    const destino = await this.prisma.turma.findUnique({
+      where: { id: destinoId },
+      select: { id: true, ativa: true, etapaId: true },
+    });
+    if (!destino) throw new NotFoundException('Turma não encontrada');
+    if (destino.ativa === false) throw new BadRequestException('A turma de destino está inativa');
 
-      // Compatível = mesma etapa da turma atual; sem turma, a etapa da matrícula (quando existir).
-      const etapaReferencia = catequizando.turma?.etapaId ?? catequizando.matricula?.etapaId ?? null;
-      if (etapaReferencia !== null && etapaReferencia !== destino.etapaId) {
-        throw new BadRequestException('Turma incompatível: pertence a outra etapa catequética');
-      }
+    // Compatível = mesma etapa da turma atual; sem turma, a etapa da matrícula (quando existir).
+    const etapaReferencia = catequizando.turma?.etapaId ?? catequizando.matricula?.etapaId ?? null;
+    if (etapaReferencia !== null && etapaReferencia !== destino.etapaId) {
+      throw new BadRequestException('Turma incompatível: pertence a outra etapa catequética');
     }
 
     // As presenças já registradas continuam ligadas aos encontros da turma anterior: nada é apagado ou reescrito.
@@ -304,6 +329,61 @@ export class CatequizandosService {
     return this.documentos.atualizar(catequizando.matriculaId.toString(), documento.id.toString(), userId, {
       status: dto.aprovado ? 'APROVADO' : 'PENDENTE',
     });
+  }
+
+  /**
+   * Remove somente o vínculo atual (Catequizando.turmaId = null). Matrícula, etapa, responsável, documentos,
+   * encontros e frequências já registradas não são alterados. A justificativa, a turma anterior e o responsável pela
+   * ação ficam em MatriculaDecisao (histórico existente da matrícula), na mesma transação da desvinculação.
+   */
+  async desvincularTurma(id: string, dto: DesvincularTurmaDto, userId?: string, userRole?: UserRole) {
+    if (userRole !== USER_ROLES.ADMINISTRADOR && userRole !== USER_ROLES.COORDENADOR) {
+      throw new ForbiddenException('Apenas coordenação ou administração podem desvincular o catequizando da turma');
+    }
+    if (!userId) throw new ForbiddenException('Usuário não identificado');
+    const justificativa = (dto.justificativa ?? '').trim();
+    if (justificativa.length < 5) {
+      throw new BadRequestException('Informe a justificativa (mínimo de 5 caracteres).');
+    }
+    const usuarioId = parseId(userId);
+    const catId = parseId(id, 'Identificador do catequizando inválido.');
+
+    await this.prisma.$transaction(
+      async (tx) => {
+        const catequizando = await tx.catequizando.findUnique({
+          where: { id: catId },
+          select: { id: true, turmaId: true, matriculaId: true, turma: { select: { id: true, nome: true } } },
+        });
+        if (!catequizando) throw new NotFoundException('Catequizando não encontrado');
+        if (!catequizando.turmaId || !catequizando.turma) {
+          throw new ConflictException('O catequizando já está sem turma');
+        }
+        if (!catequizando.matriculaId) {
+          // Sem matrícula não há onde registrar a auditoria; não desvinculamos sem registro.
+          throw new BadRequestException('Catequizando sem matrícula: não é possível registrar a desvinculação.');
+        }
+        // Só altera se o vínculo ainda for o lido acima (evita corrida com um remanejamento simultâneo).
+        const alterados = await tx.catequizando.updateMany({
+          where: { id: catId, turmaId: catequizando.turmaId },
+          data: { turmaId: null },
+        });
+        if (alterados.count !== 1) {
+          throw new ConflictException('A turma do catequizando foi alterada. Atualize e tente novamente.');
+        }
+        await tx.matriculaDecisao.create({
+          data: {
+            matriculaId: catequizando.matriculaId,
+            usuarioId,
+            etapa: 'COORDENADOR',
+            resultado: 'DESVINCULO_TURMA',
+            parecer: `Turma anterior: ${catequizando.turma.nome} (#${catequizando.turma.id}). Justificativa: ${justificativa}`,
+          },
+        });
+      },
+      { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
+    );
+
+    return this.findOne(id, userId, userRole);
   }
 
   /** Exclusão definitiva só de cadastro sem nenhum histórico; caso contrário, inativar via PATCH situacao. */

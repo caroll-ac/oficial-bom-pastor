@@ -39,7 +39,7 @@ export class AgendaResponsavelController {
 }
 
 @Controller('comunicacao')
-@Roles(USER_ROLES.RESPONSAVEL, USER_ROLES.CATEQUISTA, USER_ROLES.ADMINISTRADOR)
+@Roles(USER_ROLES.RESPONSAVEL, USER_ROLES.CATEQUISTA, USER_ROLES.ADMINISTRADOR, USER_ROLES.COORDENADOR)
 export class ComunicacaoV1Controller {
   constructor(private readonly service: AreaResponsavelService) {}
 

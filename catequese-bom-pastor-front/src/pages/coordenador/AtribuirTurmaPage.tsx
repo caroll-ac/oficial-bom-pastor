@@ -9,12 +9,14 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { CorrigirEtapaDialog, type AlvoCorrecaoEtapa } from "@/components/turmas/CorrigirEtapaDialog";
 import { useToast } from "@/hooks/use-toast";
 import { api } from "@/lib/api";
 import { SELECT_CLASS, mensagemDeErro } from "@/lib/turmasAdmin";
 
 interface Catequizando {
   id: string;
+  matriculaId?: string | null;
   nome: string;
   turmaId: string | null;
   situacao: string | null;
@@ -62,6 +64,7 @@ export function AtribuirTurmaPage() {
   const [turmaEscolhida, setTurmaEscolhida] = useState("");
   const [confirmando, setConfirmando] = useState(false);
   const [salvando, setSalvando] = useState(false);
+  const [corrigindo, setCorrigindo] = useState<AlvoCorrecaoEtapa | null>(null);
 
   const carregar = useCallback(async () => {
     try {
@@ -263,6 +266,19 @@ export function AtribuirTurmaPage() {
             </div>
           )}
           <DialogFooter>
+            {!confirmando && alvo?.matriculaId && (
+              <Button
+                variant="ghost"
+                className="sm:mr-auto"
+                disabled={salvando}
+                onClick={() => {
+                  setCorrigindo({ matriculaId: alvo.matriculaId as string, nome: alvo.nome, etapaAtual: alvo.etapa, turmaAtual: alvo.turma });
+                  setAlvo(null);
+                }}
+              >
+                Corrigir etapa
+              </Button>
+            )}
             <Button variant="outline" onClick={confirmando ? () => setConfirmando(false) : fechar} disabled={salvando}>
               {confirmando ? "Voltar" : "Cancelar"}
             </Button>
@@ -274,6 +290,15 @@ export function AtribuirTurmaPage() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+      <CorrigirEtapaDialog
+        alvo={corrigindo}
+        onClose={() => setCorrigindo(null)}
+        onDone={(mensagem) => {
+          setCorrigindo(null);
+          toast({ title: "Etapa corrigida", description: mensagem });
+          void carregar();
+        }}
+      />
     </DashboardShell>
   );
 }

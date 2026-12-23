@@ -5,6 +5,7 @@ import { DashboardShell } from "@/components/layout/DashboardShell";
 import { ErrorState, LoadingState, StatCard } from "@/components/layout/PageStates";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { AcompanhamentoFrequencia } from "@/components/frequencia/AcompanhamentoFrequencia";
 import { api } from "@/lib/api";
 import { ADMIN_NAV_ITEMS } from "@/lib/sidebarNavItems";
 
@@ -123,6 +124,8 @@ export default function CentralAdministrativa() {
         <StatCard label="Matrículas pendentes" value={num(matriculasPendentes)} tone={matriculasPendentes ? "warning" : "default"} />
         <StatCard label="Rematrículas pendentes" value={num(rematriculasPendentes)} tone={rematriculasPendentes ? "warning" : "default"} />
       </div>
+
+      <AcompanhamentoFrequencia />
 
       <div className="grid gap-6 lg:grid-cols-2">
         <Card>

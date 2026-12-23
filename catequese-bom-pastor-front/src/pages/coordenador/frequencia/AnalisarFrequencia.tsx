@@ -1,12 +1,14 @@
 import { useCallback, useEffect, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import { DashboardShell } from "@/components/layout/DashboardShell";
-import { EmptyState, ErrorState, LoadingState, StatCard } from "@/components/layout/PageStates";
+import { EmptyState, ErrorState, LoadingState, StatCard, SuccessState } from "@/components/layout/PageStates";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Label } from "@/components/ui/label";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { FrequenciaTable, FrequenciaStats, FrequenciaFilters } from "@/components/frequencia";
+import { CorrigirFrequenciaDialog, type RegistroCorrecao, type StatusFrequencia } from "@/components/frequencia/CorrigirFrequenciaDialog";
 import { useFrequencia } from "@/hooks/useFrequencia";
 import { fetchWithAuth } from "@/lib/api";
 import { SELECT_CLASS } from "@/lib/turmasAdmin";
@@ -20,13 +22,17 @@ interface Turma {
 type StatusFiltro = "PRESENTE" | "AUSENTE" | "JUSTIFICADO" | "TODOS";
 
 export function AnalisarFrequenciaPage() {
-  const { loading, error, frequencias, estatisticas, listarFrequenciaTurma, carregarEstatisticasTurma } = useFrequencia();
+  const { loading, error, frequencias, estatisticas, listarFrequenciaTurma, carregarEstatisticasTurma, atualizarFrequencia } = useFrequencia();
 
   const [turmas, setTurmas] = useState<Turma[]>([]);
-  const [turmaId, setTurmaId] = useState("");
+  // O Dashboard abre esta análise já na turma desejada (?turmaId=).
+  const [searchParams] = useSearchParams();
+  const [turmaId, setTurmaId] = useState(searchParams.get("turmaId") ?? "");
   const [turmasLoading, setTurmasLoading] = useState(true);
   const [turmasErro, setTurmasErro] = useState<string | null>(null);
   const [filterStatus, setFilterStatus] = useState<StatusFiltro>("TODOS");
+  const [corrigindo, setCorrigindo] = useState<RegistroCorrecao | null>(null);
+  const [sucesso, setSucesso] = useState<string | null>(null);
 
   useEffect(() => {
     const carregarTurmas = async () => {
@@ -61,6 +67,13 @@ export function AnalisarFrequenciaPage() {
     void carregarFrequencias();
   }, [carregarFrequencias]);
 
+  const corrigir = async (id: string, status: StatusFrequencia, motivo?: string) => {
+    await atualizarFrequencia(id, status, motivo);
+    // recarrega registros e indicadores a partir do servidor
+    await Promise.all([listarFrequenciaTurma(turmaId), carregarEstatisticasTurma(turmaId)]);
+    setSucesso("Frequência corrigida. Os indicadores foram atualizados.");
+  };
+
   // Estatísticas vêm do servidor (toda a turma), e não da página de registros exibida na tabela.
   const stats = {
     totalAulas: estatisticas?.totalEncontros ?? 0,
@@ -85,6 +98,7 @@ export function AnalisarFrequenciaPage() {
             onChange={(e) => {
               setTurmaId(e.target.value);
               setFilterStatus("TODOS");
+              setSucesso(null);
             }}
           >
             <option value="">{turmasLoading ? "Carregando..." : "Selecione uma turma"}</option>
@@ -99,6 +113,7 @@ export function AnalisarFrequenciaPage() {
 
         {turmasErro && <ErrorState message={turmasErro} />}
         {error && <ErrorState message={error} />}
+        {sucesso && <SuccessState message={sucesso} />}
 
         {!turmaId ? (
           !turmasLoading && !turmasErro && (
@@ -191,7 +206,19 @@ export function AnalisarFrequenciaPage() {
                 loading={loading}
                 filterStatus={filterStatus}
                 sortBy="catequizando"
+                onEdit={(f) => {
+                  const r = frequencias.find((x) => String(x.id) === String(f.id));
+                  setSucesso(null);
+                  setCorrigindo({
+                    id: String(f.id),
+                    catequizandoNome: f.catequizandoNome,
+                    encontroData: r?.encontroData ?? null,
+                    tema: r?.tema ?? null,
+                    status: f.status,
+                  });
+                }}
               />
+              <CorrigirFrequenciaDialog registro={corrigindo} onClose={() => setCorrigindo(null)} onSalvar={corrigir} />
             </TabsContent>
           </Tabs>
         )}

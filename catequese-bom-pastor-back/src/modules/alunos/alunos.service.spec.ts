@@ -134,6 +134,42 @@ describe('CatequizandosService – turma e escopo por perfil', () => {
       });
     });
 
+    it('aplica busca por nome, etapa de referência e situação da matrícula sem abrir o escopo', async () => {
+      prisma.catequizando.findMany.mockResolvedValue([]);
+      prisma.catequizando.count.mockResolvedValue(0);
+      await service.findAll(undefined, undefined, '10', USER_ROLES.SECRETARIA, 20, 0, false, {
+        busca: ' Ana ',
+        etapaId: '3',
+        situacao: 'APROVADA',
+      });
+      const and = prisma.catequizando.findMany.mock.calls[0][0].where.AND;
+      expect(and).toContainEqual({ nome: { contains: 'Ana', mode: 'insensitive' } });
+      expect(and).toContainEqual({ OR: [{ turma: { etapaId: 3n } }, { turmaId: null, matricula: { etapaId: 3n } }] });
+      expect(and).toContainEqual({ matricula: { status: 'APROVADA' } });
+    });
+
+    it('responsável continua restrito aos próprios filhos mesmo com filtros', async () => {
+      prisma.catequizando.findMany.mockResolvedValue([]);
+      prisma.catequizando.count.mockResolvedValue(0);
+      await service.findAll(undefined, undefined, '10', USER_ROLES.RESPONSAVEL, 20, 0, false, { busca: 'x' });
+      expect(prisma.catequizando.findMany.mock.calls[0][0].where.AND).toContainEqual({
+        responsavel: { usuarioId: 10n },
+      });
+    });
+
+    it('rejeita etapa inválida', async () => {
+      await expect(
+        service.findAll(undefined, undefined, '1', USER_ROLES.ADMINISTRADOR, 20, 0, false, { etapaId: 'abc' }),
+      ).rejects.toThrow();
+    });
+
+    it('expõe a situação da matrícula na listagem', async () => {
+      prisma.catequizando.findMany.mockResolvedValue([filho({ matricula: { id: 4n, status: 'PENDENTE', etapa: { id: 1n, nome: 'E1' } } })]);
+      prisma.catequizando.count.mockResolvedValue(1);
+      const r = await service.findAll(undefined, undefined, '1', USER_ROLES.COORDENADOR);
+      expect(r.catequizandos[0].situacaoMatricula).toBe('PENDENTE');
+    });
+
     it('sem turma, a etapa exibida vem da matrícula', async () => {
       prisma.catequizando.findFirst.mockResolvedValue(
         filho({ turma: null, matricula: { etapa: { id: 3n, nome: 'Etapa 3' } } }),

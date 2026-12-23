@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
@@ -11,6 +11,7 @@ import { api } from '@/lib/api';
 import { DashboardShell } from '@/components/layout/DashboardShell';
 import { EmptyState, ErrorState, LoadingState } from '@/components/layout/PageStates';
 import { PARENT_NAV_ITEMS } from '@/lib/sidebarNavItems';
+import { API_ROUTES } from '@/lib/routes';
 
 interface Filho {
   id: string;
@@ -20,6 +21,7 @@ interface Filho {
   etapa: { id: string; nome: string };
   turma: { id: string; nome: string } | null;
   turmaId: string | null;
+  matricula?: { status: string; etapa: string } | null;
 }
 
 export function MeusFilhosPage() {
@@ -45,10 +47,20 @@ export function MeusFilhosPage() {
         throw new Error(corpo?.message || 'Falha ao carregar seus filhos');
       }
       const data = await response.json();
-      setFilhos(Array.isArray(data.data) ? data.data : Array.isArray(data) ? data : []);
-    } catch (error: any) {
-      console.error('Erro ao carregar filhos:', error);
-      setError(error.message || 'Falha ao carregar seus filhos');
+      const lista: Filho[] = Array.isArray(data.data) ? data.data : Array.isArray(data) ? data : [];
+      // Situação da matrícula vem de outra rota; se ela falhar, a lista principal continua válida.
+      try {
+        const extra = await api.get(`${API_ROUTES.renovacoes}/me`);
+        if (extra.ok) {
+          const corpo: { catequizandos?: Array<{ id: string; matricula: { status: string; etapa: string } | null }> } = await extra.json();
+          const porId = new Map((corpo.catequizandos ?? []).map((c) => [String(c.id), c.matricula]));
+          lista.forEach((f) => { f.matricula = porId.get(String(f.id)) ?? null; });
+        }
+      } catch { /* informação complementar */ }
+      setFilhos(lista);
+    } catch (err) {
+      console.error('Erro ao carregar filhos:', err);
+      setError(err instanceof Error && err.message ? err.message : 'Falha ao carregar seus filhos');
       toast({
         title: 'Erro',
         description: 'Falha ao carregar dados dos filhos',
@@ -78,7 +90,7 @@ export function MeusFilhosPage() {
   };
 
   return (
-    <DashboardShell items={PARENT_NAV_ITEMS} title="Turma e frequência" description="Acompanhe o progresso dos seus filhos nas turmas e encontros.">
+    <DashboardShell items={PARENT_NAV_ITEMS} title="Meus filhos" description="Turma, matrícula e frequência de cada filho.">
       <div>
         <Button variant="ghost" size="sm" onClick={() => navigate('/pais')}>
           <ArrowLeft className="mr-2 h-4 w-4" />
@@ -143,6 +155,7 @@ export function MeusFilhosPage() {
                       <TableHead>Etapa</TableHead>
                       <TableHead>Turma</TableHead>
                       <TableHead>Situação</TableHead>
+                      <TableHead className="hidden lg:table-cell">Matrícula</TableHead>
                       <TableHead>Ações</TableHead>
                     </TableRow>
                   </TableHeader>
@@ -168,6 +181,7 @@ export function MeusFilhosPage() {
                             {filho.situacao}
                           </Badge>
                         </TableCell>
+                        <TableCell className="hidden lg:table-cell">{filho.matricula ? filho.matricula.status : '—'}</TableCell>
                         <TableCell>
                           <Button
                             variant="ghost"
@@ -186,6 +200,9 @@ export function MeusFilhosPage() {
               </div>
             </CardContent>
           </Card>
+          <div>
+            <Button asChild variant="outline"><Link to="/pais/renovacao">Solicitar ou acompanhar rematrícula</Link></Button>
+          </div>
       </div>
       )}
     </DashboardShell>

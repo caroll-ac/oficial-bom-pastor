@@ -24,6 +24,7 @@ type EventoInput = {
   local?: string;
   obrigatorio: boolean;
 };
+type EventoAdminInput = Omit<EventoInput, 'turmaId'> & { turmaId?: string };
 type EncontroInput = { turmaId: string; conteudoId: string; data: string; tema?: string; observacoes?: string };
 type Presenca = { catequizandoId: string; status: 'PRESENTE' | 'AUSENTE' };
 
@@ -272,6 +273,40 @@ export class AreaCatequistaService {
     );
   }
 
+  async catequistasComTurmas() {
+    const catequistas = await this.prisma.catequista.findMany({
+      where: { usuario: { ativo: true, perfis: { some: { perfil: { nome: 'CATEQUISTA' } } } } },
+      select: {
+        id: true,
+        usuario: { select: { nome: true, email: true } },
+        turmas: {
+          select: { turma: { select: { id: true, nome: true, ano: true, etapa: { select: { nome: true } } } } },
+        },
+      },
+      orderBy: { id: 'asc' },
+    });
+    return catequistas
+      .map((item) => ({
+        id: item.id.toString(),
+        nome: item.usuario.nome,
+        email: item.usuario.email,
+        turmas: item.turmas
+          .map(({ turma }) => ({ id: turma.id.toString(), nome: turma.nome, ano: turma.ano, etapa: turma.etapa.nome }))
+          .sort((a, b) => b.ano - a.ano || a.nome.localeCompare(b.nome)),
+      }))
+      .sort((a, b) => a.nome.localeCompare(b.nome));
+  }
+
+  async desvincularCatequista(turma: string, catequista: string) {
+    const turmaId = this.id(turma),
+      catequistaId = this.id(catequista);
+    const classe = await this.prisma.turma.findUnique({ where: { id: turmaId }, select: { id: true } });
+    if (!classe) throw new NotFoundException('Turma não encontrada.');
+    // Idempotente: remover um vínculo inexistente não é erro.
+    const { count } = await this.prisma.turmaCatequista.deleteMany({ where: { turmaId, catequistaId } });
+    return { removido: count > 0 };
+  }
+
   async vincularCatequizando(turma: string, catequizando: string) {
     const turmaId = this.id(turma),
       catequizandoId = this.id(catequizando);
@@ -484,6 +519,73 @@ export class AreaCatequistaService {
       },
     });
     if (!updated.count) throw new NotFoundException('Evento não encontrado na turma.');
+    return { id: evento };
+  }
+
+  /** Cronograma completo (Administrador e Coordenador): eventos gerais e de todas as turmas. */
+  async eventosAdmin(turmaId?: string) {
+    const eventos = await this.prisma.evento.findMany({
+      where: turmaId ? { turmaId: this.id(turmaId) } : {},
+      select: {
+        id: true,
+        turmaId: true,
+        titulo: true,
+        descricao: true,
+        dataEvento: true,
+        local: true,
+        obrigatorio: true,
+        turma: { select: { nome: true } },
+      },
+      orderBy: [{ dataEvento: 'asc' }, { id: 'asc' }],
+      take: 500,
+    });
+    return eventos.map((evento) => ({
+      ...evento,
+      id: evento.id.toString(),
+      turmaId: evento.turmaId?.toString() ?? null,
+    }));
+  }
+
+  private async dadosEventoAdmin(dto: EventoAdminInput) {
+    const titulo = dto.titulo.trim();
+    if (!titulo) throw new BadRequestException('Informe o título.');
+    const turmaId = dto.turmaId ? this.id(dto.turmaId) : null;
+    if (turmaId) {
+      const turma = await this.prisma.turma.findUnique({ where: { id: turmaId }, select: { id: true } });
+      if (!turma) throw new NotFoundException('Turma não encontrada.');
+    }
+    return {
+      turmaId,
+      titulo,
+      descricao: dto.descricao?.trim() || null,
+      dataEvento: this.data(dto.dataEvento),
+      local: dto.local?.trim() || null,
+      obrigatorio: dto.obrigatorio,
+    };
+  }
+
+  /** Eventos gerais (sem turma) são publicados para toda a comunidade: só o Administrador cria ou altera. */
+  private exigirAdminParaGeral(perfis: string[], geral: boolean) {
+    if (geral && !perfis.includes(USER_ROLES.ADMINISTRADOR)) {
+      throw new ForbiddenException('Apenas o Administrador cria ou edita eventos gerais.');
+    }
+  }
+
+  async criarEventoAdmin(perfis: string[], dto: EventoAdminInput) {
+    this.exigirAdminParaGeral(perfis, !dto.turmaId);
+    const evento = await this.prisma.evento.create({ data: await this.dadosEventoAdmin(dto), select: { id: true } });
+    return { id: evento.id.toString() };
+  }
+
+  async editarEventoAdmin(perfis: string[], evento: string, dto: EventoAdminInput) {
+    const eventoId = this.id(evento);
+    const atual = await this.prisma.evento.findUnique({ where: { id: eventoId }, select: { turmaId: true } });
+    if (!atual) throw new NotFoundException('Evento não encontrado.');
+    // não vale editar um evento geral existente, nem transformar um evento de turma em geral
+    this.exigirAdminParaGeral(perfis, atual.turmaId === null || !dto.turmaId);
+    const data = await this.dadosEventoAdmin(dto);
+    const updated = await this.prisma.evento.updateMany({ where: { id: eventoId }, data });
+    if (!updated.count) throw new NotFoundException('Evento não encontrado.');
     return { id: evento };
   }
 

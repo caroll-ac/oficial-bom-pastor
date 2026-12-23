@@ -1,6 +1,7 @@
 import {
   BadRequestException,
   ConflictException,
+  ForbiddenException,
   INestApplication,
   NotFoundException,
   ValidationPipe,
@@ -18,6 +19,7 @@ import { JwtStrategy } from '../auth/strategies/jwt.strategy';
 import {
   AdministracaoConteudoController,
   AdministracaoTurmaController,
+  AdministracaoEventoController,
   AreaCatequistaController,
 } from './area-catequista.controller';
 import { EncontrosService } from '../encontros/encontros.service';
@@ -28,11 +30,11 @@ import { AreaCatequistaService } from './area-catequista.service';
 describe('Área do catequista', () => {
   const prisma = {
     turma: { findMany: jest.fn(), findFirst: jest.fn(), findUnique: jest.fn(), create: jest.fn() },
-    turmaCatequista: { upsert: jest.fn(), findMany: jest.fn() },
+    turmaCatequista: { upsert: jest.fn(), findMany: jest.fn(), deleteMany: jest.fn() },
     etapaCatequetica: { findFirst: jest.fn(), count: jest.fn() },
     catequizando: { count: jest.fn(), updateMany: jest.fn() },
     catequista: { findMany: jest.fn(), findFirst: jest.fn() },
-    evento: { findMany: jest.fn(), create: jest.fn(), updateMany: jest.fn() },
+    evento: { findMany: jest.fn(), findUnique: jest.fn(), create: jest.fn(), updateMany: jest.fn() },
     encontroCatequetico: { findMany: jest.fn(), findFirst: jest.fn(), create: jest.fn() },
     frequencia: { upsert: jest.fn(), count: jest.fn() },
     disponibilizacaoConteudo: { findMany: jest.fn(), findFirst: jest.fn(), create: jest.fn(), updateMany: jest.fn() },
@@ -78,6 +80,43 @@ describe('Área do catequista', () => {
     expect(prisma.encontroCatequetico.findMany).toHaveBeenCalledWith(
       expect.objectContaining({ where: { turma: vinculo } }),
     );
+  });
+
+  it('cronograma administrativo: evento geral só pelo Administrador; Coordenador cria e edita eventos de turma', async () => {
+    const ADMIN = ['ADMINISTRADOR'];
+    const COORD = ['COORDENADOR'];
+    const geral = { titulo: ' Retiro ', dataEvento: '2027-03-10T09:00:00Z', obrigatorio: false };
+    prisma.evento.create.mockResolvedValue({ id: 8n });
+    await expect(service.criarEventoAdmin(ADMIN, geral)).resolves.toEqual({ id: '8' });
+    expect(prisma.evento.create).toHaveBeenCalledWith(
+      expect.objectContaining({ data: expect.objectContaining({ turmaId: null, titulo: 'Retiro', obrigatorio: false }) }),
+    );
+    prisma.evento.create.mockClear();
+    await expect(service.criarEventoAdmin(COORD, geral)).rejects.toBeInstanceOf(ForbiddenException);
+    expect(prisma.evento.create).not.toHaveBeenCalled();
+    prisma.turma.findUnique.mockResolvedValue(null);
+    await expect(service.criarEventoAdmin(COORD, { ...event })).rejects.toBeInstanceOf(NotFoundException);
+    prisma.turma.findUnique.mockResolvedValue({ id: 4n });
+    await expect(service.criarEventoAdmin(COORD, { ...event })).resolves.toEqual({ id: '8' });
+
+    // edição: Coordenador não altera evento geral existente nem converte evento de turma em geral
+    prisma.evento.updateMany.mockResolvedValue({ count: 1 });
+    prisma.evento.findUnique.mockResolvedValue({ turmaId: null });
+    await expect(service.editarEventoAdmin(COORD, '7', { ...event })).rejects.toBeInstanceOf(ForbiddenException);
+    prisma.evento.findUnique.mockResolvedValue({ turmaId: 4n });
+    await expect(service.editarEventoAdmin(COORD, '7', geral)).rejects.toBeInstanceOf(ForbiddenException);
+    expect(prisma.evento.updateMany).not.toHaveBeenCalled();
+    await expect(service.editarEventoAdmin(COORD, '7', { ...event })).resolves.toEqual({ id: '7' });
+    // Administrador edita geral e pode torná-lo geral/de turma
+    prisma.evento.findUnique.mockResolvedValue({ turmaId: null });
+    await expect(service.editarEventoAdmin(ADMIN, '7', { ...event })).resolves.toEqual({ id: '7' });
+    await expect(service.editarEventoAdmin(ADMIN, '7', geral)).resolves.toEqual({ id: '7' });
+    prisma.evento.findUnique.mockResolvedValue(null);
+    await expect(service.editarEventoAdmin(ADMIN, '7', { ...event })).rejects.toBeInstanceOf(NotFoundException);
+
+    prisma.evento.findMany.mockResolvedValue([{ id: 1n, turmaId: null, titulo: 'G', turma: null }]);
+    await expect(service.eventosAdmin()).resolves.toEqual([{ id: '1', turmaId: null, titulo: 'G', turma: null }]);
+    await expect(service.eventosAdmin('abc')).rejects.toThrow();
   });
 
   it('não cria ou altera eventos de turma não vinculada nem altera evento geral', async () => {
@@ -344,6 +383,36 @@ describe('Área do catequista', () => {
       data: { turmaId: 4n },
     });
   });
+
+  it('lista catequistas com suas turmas, em ordem alfabética', async () => {
+    prisma.catequista.findMany.mockResolvedValue([
+      { id: 2n, usuario: { nome: 'Zélia', email: 'z@x.com' }, turmas: [] },
+      {
+        id: 1n,
+        usuario: { nome: 'Ana', email: 'a@x.com' },
+        turmas: [
+          { turma: { id: 4n, nome: 'B', ano: 2025, etapa: { nome: 'Crisma' } } },
+          { turma: { id: 5n, nome: 'A', ano: 2026, etapa: { nome: 'Crisma' } } },
+        ],
+      },
+    ]);
+    const lista = await service.catequistasComTurmas();
+    expect(lista.map((c) => c.nome)).toEqual(['Ana', 'Zélia']);
+    expect(lista[0].turmas.map((t) => t.id)).toEqual(['5', '4']);
+    expect(prisma.catequista.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { usuario: { ativo: true, perfis: { some: { perfil: { nome: 'CATEQUISTA' } } } } } }),
+    );
+  });
+
+  it('remove somente o vínculo catequista-turma e é idempotente', async () => {
+    prisma.turma.findUnique.mockResolvedValue({ id: 4n });
+    prisma.turmaCatequista.deleteMany.mockResolvedValueOnce({ count: 1 }).mockResolvedValueOnce({ count: 0 });
+    await expect(service.desvincularCatequista('4', '2')).resolves.toEqual({ removido: true });
+    await expect(service.desvincularCatequista('4', '2')).resolves.toEqual({ removido: false });
+    expect(prisma.turmaCatequista.deleteMany).toHaveBeenCalledWith({ where: { turmaId: 4n, catequistaId: 2n } });
+    prisma.turma.findUnique.mockResolvedValue(null);
+    await expect(service.desvincularCatequista('9', '2')).rejects.toBeInstanceOf(NotFoundException);
+  });
 });
 
 describe('Guards e validação da área do catequista', () => {
@@ -359,6 +428,12 @@ describe('Guards e validação da área do catequista', () => {
     criarConteudo: jest.fn().mockResolvedValue({ id: '9' }),
     liberarConteudo: jest.fn().mockResolvedValue({ liberado: true }),
     catequistas: jest.fn().mockResolvedValue([]),
+    catequistasComTurmas: jest.fn().mockResolvedValue([]),
+    desvincularCatequista: jest.fn().mockResolvedValue({ removido: true }),
+    vincularCatequista: jest.fn().mockResolvedValue({ vinculado: true }),
+    eventosAdmin: jest.fn().mockResolvedValue([]),
+    criarEventoAdmin: jest.fn().mockResolvedValue({ id: '3' }),
+    editarEventoAdmin: jest.fn().mockResolvedValue({ id: '3' }),
   };
   const jwt = new JwtService();
   const token = (perfil: string) =>
@@ -368,7 +443,12 @@ describe('Guards e validação da área do catequista', () => {
     )}`;
   beforeAll(async () => {
     const module = await Test.createTestingModule({
-      controllers: [AreaCatequistaController, AdministracaoConteudoController, AdministracaoTurmaController],
+      controllers: [
+        AreaCatequistaController,
+        AdministracaoConteudoController,
+        AdministracaoTurmaController,
+        AdministracaoEventoController,
+      ],
       providers: [
         { provide: AreaCatequistaService, useValue: service },
         { provide: ConfigService, useValue: { get: () => 'test-secret' } },
@@ -496,6 +576,28 @@ describe('Guards e validação da área do catequista', () => {
     expect(service.definirEtapasConteudo).toHaveBeenCalledWith('8', ['1', '2']);
   });
 
+  it('vínculos de catequistas a turmas: Administrador e Coordenador; demais perfis recebem 403', async () => {
+    const rotas: Array<['get' | 'post' | 'delete', string]> = [
+      ['get', '/administracao/turmas/catequistas-vinculos'],
+      ['post', '/administracao/turmas/4/catequistas'],
+      ['delete', '/administracao/turmas/4/catequistas/2'],
+    ];
+    for (const [metodo, rota] of rotas) {
+      await request(app.getHttpServer())[metodo](rota).expect(401);
+      for (const perfil of ['CATEQUISTA', 'RESPONSAVEL', 'SECRETARIA']) {
+        await request(app.getHttpServer())[metodo](rota).set('Authorization', token(perfil)).send({ catequistaId: '2' }).expect(403);
+      }
+    }
+    expect(service.desvincularCatequista).not.toHaveBeenCalled();
+    for (const perfil of ['ADMINISTRADOR', 'COORDENADOR']) {
+      await request(app.getHttpServer()).get(rotas[0][1]).set('Authorization', token(perfil)).expect(200);
+      await request(app.getHttpServer()).post(rotas[1][1]).set('Authorization', token(perfil)).send({ catequistaId: '2' }).expect(201);
+      await request(app.getHttpServer()).delete(rotas[2][1]).set('Authorization', token(perfil)).expect(200);
+    }
+    expect(service.desvincularCatequista).toHaveBeenCalledTimes(2);
+    expect(service.desvincularCatequista).toHaveBeenCalledWith('4', '2');
+  });
+
   it('envio de material exige Administrador ou Coordenador', async () => {
     const url = '/administracao/conteudos/8/materiais';
     for (const perfil of ['CATEQUISTA', 'SECRETARIA', 'RESPONSAVEL']) {
@@ -508,6 +610,36 @@ describe('Guards e validação da área do catequista', () => {
       await request(app.getHttpServer()).delete('/administracao/conteudos/8').set('Authorization', token(perfil)).expect(404);
       await request(app.getHttpServer()).delete('/administracao/conteudos/8/materiais/3').set('Authorization', token(perfil)).expect(404);
     }
+  });
+
+  it('cronograma de eventos: Administrador e Coordenador consultam, criam e editam; sem login 401; demais perfis 403', async () => {
+    const corpo = { titulo: 'Retiro', dataEvento: '2027-03-10T09:00:00Z', obrigatorio: false };
+    await request(app.getHttpServer()).get('/administracao/eventos').expect(401);
+    await request(app.getHttpServer()).post('/administracao/eventos').send(corpo).expect(401);
+    await request(app.getHttpServer()).put('/administracao/eventos/3').send(corpo).expect(401);
+    for (const perfil of ['CATEQUISTA', 'RESPONSAVEL', 'SECRETARIA']) {
+      const auth = token(perfil);
+      await request(app.getHttpServer()).get('/administracao/eventos').set('Authorization', auth).expect(403);
+      await request(app.getHttpServer()).post('/administracao/eventos').set('Authorization', auth).send(corpo).expect(403);
+      await request(app.getHttpServer()).put('/administracao/eventos/3').set('Authorization', auth).send(corpo).expect(403);
+    }
+    for (const perfil of ['ADMINISTRADOR', 'COORDENADOR']) {
+      const auth = token(perfil);
+      await request(app.getHttpServer()).get('/administracao/eventos?turmaId=4').set('Authorization', auth).expect(200);
+      await request(app.getHttpServer()).post('/administracao/eventos').set('Authorization', auth).send(corpo).expect(201);
+      await request(app.getHttpServer()).put('/administracao/eventos/3').set('Authorization', auth).send({ ...corpo, turmaId: '4' }).expect(200);
+    }
+    expect(service.eventosAdmin).toHaveBeenLastCalledWith('4');
+    expect(service.criarEventoAdmin).toHaveBeenLastCalledWith(['COORDENADOR'], corpo);
+  });
+
+  it('eventos: não há exclusão para nenhum perfil e o corpo é validado', async () => {
+    for (const perfil of ['ADMINISTRADOR', 'COORDENADOR']) {
+      await request(app.getHttpServer()).delete('/administracao/eventos/3').set('Authorization', token(perfil)).expect(404);
+    }
+    const auth = token('COORDENADOR');
+    await request(app.getHttpServer()).post('/administracao/eventos').set('Authorization', auth).send({ titulo: 'x', dataEvento: 'ontem', obrigatorio: true }).expect(400);
+    await request(app.getHttpServer()).post('/administracao/eventos').set('Authorization', auth).send({ titulo: 'x', dataEvento: '2027-03-10T09:00:00Z', obrigatorio: true, extra: 1 }).expect(400);
   });
 
   it('rejeita status de frequência inválidos', async () => {

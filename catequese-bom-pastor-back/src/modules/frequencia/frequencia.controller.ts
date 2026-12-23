@@ -31,6 +31,13 @@ export class FrequenciaController {
     return this.service.registrarFrequencia(usuarioId, dto);
   }
 
+  @Get('acompanhamento')
+  @Roles('COORDENADOR', 'ADMINISTRADOR')
+  @ApiOperation({ summary: 'Alertas de frequência para o Dashboard da coordenação' })
+  acompanhamento(@GetUser('role') role: UserRole) {
+    return this.service.acompanhamento(role);
+  }
+
   @Get('turma/:turmaId/registros')
   @Roles('COORDENADOR', 'ADMINISTRADOR')
   listarRegistrosTurma(

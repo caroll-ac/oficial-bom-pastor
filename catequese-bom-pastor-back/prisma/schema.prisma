@@ -22,6 +22,7 @@ model Usuario {
   disponibilizacoesConteudo DisponibilizacaoConteudo[]
   decisoesMatricula         MatriculaDecisao[]
   mensagensRenovacao        RenovacaoMensagem[]
+  configuracoesFrequencia   FrequenciaConfiguracao[]
   mensagensRecebidas        Mensagem[]                 @relation("MensagemDestinatario")
   mensagensEnviadas         Mensagem[]                 @relation("MensagemRemetente")
   tokensPasswordSetup       PasswordSetupToken[]
@@ -179,6 +180,19 @@ model Renovacao {
   @@unique([catequizandoId, ano])
   @@index([responsavelId])
   @@map("renovacao")
+}
+
+/// Configuração global dos alertas de frequência. Linha única (id = 1, garantida por CHECK na migration).
+/// Sem a linha, o sistema usa os valores padrão (75% e 3 registros) até a primeira gravação.
+model FrequenciaConfiguracao {
+  id               Int      @id @default(1)
+  limitePercentual Int      @default(75) @map("limite_percentual")
+  minimoRegistros  Int      @default(3) @map("minimo_registros")
+  atualizadoEm     DateTime @default(now()) @updatedAt @map("atualizado_em")
+  atualizadoPor    BigInt?  @map("atualizado_por")
+  atualizador      Usuario? @relation(fields: [atualizadoPor], references: [id], onDelete: SetNull, onUpdate: Cascade, map: "frequencia_configuracao_atualizado_por_fkey")
+
+  @@map("frequencia_configuracao")
 }
 
 model RenovacaoConfiguracao {

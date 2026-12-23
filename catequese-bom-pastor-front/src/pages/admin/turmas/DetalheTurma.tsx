@@ -7,6 +7,8 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { CorrigirEtapaDialog, type AlvoCorrecaoEtapa } from "@/components/turmas/CorrigirEtapaDialog";
+import { DesvincularTurmaDialog, type AlvoDesvinculo } from "@/components/turmas/DesvincularTurmaDialog";
 import { Label } from "@/components/ui/label";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -74,11 +76,30 @@ export default function DetalheTurma() {
   const [carregandoDestinos, setCarregandoDestinos] = useState(false);
   const [confirmando, setConfirmando] = useState(false);
   const [erroRemanejar, setErroRemanejar] = useState("");
+  const [matriculaDoAluno, setMatriculaDoAluno] = useState<string | null>(null);
+  const [corrigindo, setCorrigindo] = useState<AlvoCorrecaoEtapa | null>(null);
+  const [desvinculando, setDesvinculando] = useState<AlvoDesvinculo | null>(null);
+  const [removerCatequista, setRemoverCatequista] = useState<Item | null>(null);
+
+  async function removerDaTurma() {
+    if (!removerCatequista || busy) return;
+    setBusy(true); setError(""); setAviso("");
+    try {
+      const response = await api.delete(`${TURMAS_ADMIN_BASE}/${id}/catequistas/${removerCatequista.id}`);
+      if (!response.ok) throw new Error(await mensagemDeErro(response, "Não foi possível remover o catequista."));
+      setAviso(`${removerCatequista.nome} foi removido(a) da turma.`);
+      setRemoverCatequista(null);
+      try { await carregar(); } catch { setError("Catequista removido, mas não foi possível atualizar os dados. Recarregue a página."); }
+    } catch (err) { setRemoverCatequista(null); setError(err instanceof Error ? err.message : "Falha de conexão."); }
+    finally { setBusy(false); }
+  }
 
   async function abrirRemanejamento(aluno: Item) {
     setRemanejando(aluno); setDestinoId(""); setConfirmando(false); setErroRemanejar(""); setDestinos([]);
-    setCarregandoDestinos(true);
+    setCarregandoDestinos(true); setMatriculaDoAluno(null);
     try {
+      // complementar: id da matrícula, necessário para corrigir a etapa
+      void api.get(`/api/catequizandos/${aluno.id}`).then(async (r) => { if (r.ok) { const c = await r.json(); setMatriculaDoAluno(c.matriculaId ? String(c.matriculaId) : null); } }).catch(() => undefined);
       const response = await api.get("/api/turmas?limit=100");
       if (!response.ok) throw new Error(await mensagemDeErro(response, "Não foi possível carregar as turmas."));
       const corpo = await response.json();
@@ -167,8 +188,8 @@ export default function DetalheTurma() {
 
       <TabsContent value="catequistas" className="mt-4 space-y-4"><Card><CardHeader><CardTitle className="text-lg">Catequistas da turma</CardTitle></CardHeader><CardContent className="space-y-4">
         {turma.catequistas.length === 0 ? <EmptyState icon={Users} title="Nenhum catequista vinculado" /> : (
-          <div className="overflow-x-auto"><Table><TableHeader><TableRow><TableHead>Nome</TableHead></TableRow></TableHeader><TableBody>
-            {turma.catequistas.map((c) => <TableRow key={c.id}><TableCell className="font-medium">{c.nome}</TableCell></TableRow>)}
+          <div className="overflow-x-auto"><Table><TableHeader><TableRow><TableHead>Nome</TableHead><TableHead className="text-right">Ação</TableHead></TableRow></TableHeader><TableBody>
+            {turma.catequistas.map((c) => <TableRow key={c.id}><TableCell className="font-medium">{c.nome}</TableCell><TableCell className="text-right"><Button size="sm" variant="outline" disabled={busy} onClick={() => setRemoverCatequista(c)}>Remover</Button></TableCell></TableRow>)}
           </TableBody></Table></div>)}
         <form className="flex flex-wrap items-end gap-3 border-t pt-4" onSubmit={(e) => vincular(e, "catequistas", { catequistaId }, "Catequista vinculado.", () => setCatequistaId(""))}>
           <div className="min-w-[14rem] flex-1 space-y-2"><Label htmlFor="vinc-cat">Vincular catequista</Label>
@@ -182,7 +203,7 @@ export default function DetalheTurma() {
       <TabsContent value="catequizandos" className="mt-4"><Card><CardHeader><CardTitle className="text-lg">Catequizandos da turma</CardTitle><CardDescription>Use "Remanejar" para transferir um catequizando para outra turma da mesma etapa. As presenças já registradas permanecem na turma anterior.</CardDescription><div><Button asChild size="sm" variant="outline"><Link to="/coordenador/atribuir-turma"><ExternalLink /> Atribuir catequizandos às turmas</Link></Button></div></CardHeader><CardContent className="space-y-4">
         {turma.catequizandos.length === 0 ? <EmptyState icon={Users} title="Nenhum catequizando vinculado" /> : (
           <div className="overflow-x-auto"><Table><TableHeader><TableRow><TableHead>Nome</TableHead><TableHead className="text-right">Ação</TableHead></TableRow></TableHeader><TableBody>
-            {turma.catequizandos.map((c) => <TableRow key={c.id}><TableCell className="font-medium">{c.nome}</TableCell><TableCell className="text-right"><Button size="sm" variant="outline" onClick={() => void abrirRemanejamento(c)}>Remanejar</Button></TableCell></TableRow>)}
+            {turma.catequizandos.map((c) => <TableRow key={c.id}><TableCell className="font-medium">{c.nome}</TableCell><TableCell className="text-right"><Button size="sm" variant="outline" onClick={() => void abrirRemanejamento(c)}>Remanejar</Button> <Button size="sm" variant="outline" onClick={() => setDesvinculando({ id: c.id, nome: c.nome, turmaNome: turma.nome })}>Desvincular da turma</Button></TableCell></TableRow>)}
           </TableBody></Table></div>)}
         <form className="flex flex-wrap items-end gap-3 border-t pt-4" onSubmit={(e) => vincular(e, "catequizandos", { catequizandoId: alunoId }, "Catequizando vinculado.", () => setAlunoId(""))}>
           <div className="min-w-[14rem] flex-1 space-y-2"><Label htmlFor="vinc-aluno">Vincular catequizando sem turma</Label>
@@ -239,9 +260,24 @@ export default function DetalheTurma() {
             </select></div>
         )}
         <DialogFooter>
+          {!confirmando && matriculaDoAluno && remanejando && (
+            <Button variant="ghost" className="sm:mr-auto" disabled={busy} onClick={() => { setCorrigindo({ matriculaId: matriculaDoAluno, nome: remanejando.nome, etapaAtual: { id: "", nome: turma.etapa.nome }, turmaAtual: { id, nome: turma.nome } }); setRemanejando(null); }}>Corrigir etapa</Button>
+          )}
           <Button variant="outline" disabled={busy} onClick={() => (confirmando ? setConfirmando(false) : setRemanejando(null))}>{confirmando ? "Voltar" : "Cancelar"}</Button>
           {confirmando ? <Button disabled={busy} onClick={() => void remanejar()}>{busy ? "Salvando..." : "Confirmar remanejamento"}</Button>
             : <Button disabled={!destinoId} onClick={() => setConfirmando(true)}>Continuar</Button>}
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+    <DesvincularTurmaDialog alvo={desvinculando} onClose={() => setDesvinculando(null)} onDone={(mensagem) => { setDesvinculando(null); setAviso(mensagem); void carregar().catch(() => setError("Catequizando desvinculado, mas não foi possível atualizar os dados. Recarregue a página.")); }} />
+    <CorrigirEtapaDialog alvo={corrigindo} onClose={() => setCorrigindo(null)} onDone={(mensagem) => { setCorrigindo(null); setAviso(mensagem); void carregar().catch(() => setError("Etapa corrigida, mas não foi possível atualizar os dados. Recarregue a página.")); }} />
+    <Dialog open={!!removerCatequista} onOpenChange={(aberto) => { if (!aberto && !busy) setRemoverCatequista(null); }}>
+      <DialogContent>
+        <DialogHeader><DialogTitle>Remover catequista da turma</DialogTitle><DialogDescription>{removerCatequista?.nome} · {turma.nome}</DialogDescription></DialogHeader>
+        <p className="text-sm">Confirma remover <strong>{removerCatequista?.nome}</strong> desta turma? Ele(a) perde o acesso à turma. Encontros e frequência já registrados não são alterados.</p>
+        <DialogFooter>
+          <Button variant="outline" disabled={busy} onClick={() => setRemoverCatequista(null)}>Cancelar</Button>
+          <Button variant="destructive" disabled={busy} onClick={() => void removerDaTurma()}>{busy ? "Removendo..." : "Confirmar remoção"}</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>

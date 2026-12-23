@@ -1,10 +1,11 @@
-import { Body, Controller, Get, Param, Post, UploadedFiles, UseInterceptors } from '@nestjs/common';
+import { Body, Controller, Get, Param, Patch, Post, UploadedFiles, UseInterceptors } from '@nestjs/common';
 import { FileFieldsInterceptor } from '@nestjs/platform-express';
 import { ApiBearerAuth, ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
 import { Public } from '../auth/decorators/public.decorator';
 import { USER_ROLES } from '../../common/constants/user-roles';
 import { Roles } from '../../common/decorators/roles.decorator';
 import { GetUser } from '../../common/decorators/get-user.decorator';
+import { CorrigirEtapaDto } from './dto/corrigir-etapa.dto';
 import { CreateMatriculaDto } from './dto/create-matricula.dto';
 import { DecisaoCoordenadorDto, DecisaoCoordenadorResponseDto } from './dto/decisao-coordenador.dto';
 import { MatriculaDetalheResponseDto } from './dto/matricula-detalhe-response.dto';
@@ -86,6 +87,16 @@ export class MatriculaController {
     @Body() dto: DecisaoCoordenadorDto,
   ): Promise<DecisaoCoordenadorResponseDto> {
     return this.matriculaService.registrarDecisaoCoordenador(id, usuarioId, dto);
+  }
+
+  @Patch('matriculas/:id/etapa')
+  @Roles(USER_ROLES.ADMINISTRADOR, USER_ROLES.COORDENADOR)
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'Corrigir a etapa da matrícula (e da turma do catequizando, quando houver)' })
+  @ApiResponse({ status: 400, description: 'Etapa/turma inválida, turma de outra etapa ou etapa igual à atual' })
+  @ApiResponse({ status: 404, description: 'Matrícula não encontrada' })
+  corrigirEtapa(@Param('id') id: string, @GetUser('id') usuarioId: string, @Body() dto: CorrigirEtapaDto) {
+    return this.matriculaService.corrigirEtapa(id, usuarioId, dto);
   }
 
   @Post('matriculas/:id/notificacao-aprovacao')

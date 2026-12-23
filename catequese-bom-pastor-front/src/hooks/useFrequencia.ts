@@ -57,6 +57,7 @@ export interface Frequencia {
   status: 'PRESENTE' | 'AUSENTE' | 'JUSTIFICADO';
   dataRegistro: string | null;
   encontroData?: string;
+  tema?: string | null;
   justificativa?: string;
 }
 
@@ -243,7 +244,7 @@ export function useFrequencia(options: UseFrequenciaOptions = {}) {
           body: JSON.stringify({ status, motivo }),
         });
 
-        if (!response.ok) throw new Error('Erro ao atualizar frequência');
+        if (!response.ok) throw new Error(await mensagemDoServidor(response, 'Erro ao atualizar frequência'));
 
         const data = await response.json();
         toast({ title: 'Sucesso', description: 'Frequência atualizada com sucesso' });

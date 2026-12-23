@@ -138,7 +138,7 @@ export default function AreaCatequista({ section }: { section: Section }) {
     {loading ? <p role="status">Carregando...</p> : data && <>
       {section === "dashboard" && <div className="grid gap-4 sm:grid-cols-2">
         <Card><CardHeader><CardTitle>Turmas vinculadas</CardTitle></CardHeader><CardContent><p>{data.turmas.length} turma(s), {data.turmas.reduce((sum, item) => sum + item.catequizandos.length, 0)} catequizando(s).</p><Button asChild variant="link"><Link to="/catequista/minhas-turmas">Consultar turmas</Link></Button></CardContent></Card>
-        <Card><CardHeader><CardTitle>Encontros</CardTitle></CardHeader><CardContent><p>{data.encontros.length} encontro(s) registrado(s).</p><Button asChild variant="link"><Link to="/catequista/chamada">Abrir frequência</Link></Button></CardContent></Card>
+        <Card><CardHeader><CardTitle>Encontros</CardTitle></CardHeader><CardContent><p>{data.encontros.length} encontro(s) registrado(s).</p><Button asChild variant="link"><Link to="/catequista/registrar-frequencia">Abrir frequência</Link></Button></CardContent></Card>
       </div>}
       {section === "turmas" && (data.turmas.length === 0 ? <p>Nenhuma turma vinculada à sua conta.</p> : data.turmas.map((turma) =>
         <Card key={turma.id}><CardHeader><CardTitle>{turma.nome} — {turma.ano}</CardTitle></CardHeader><CardContent className="space-y-2">

@@ -9,6 +9,7 @@ import { DocumentUpload, validateDocumentUpload } from '../../common/storage/doc
 import { S3StorageService } from '../../common/storage/s3-storage.service';
 import { TipoDocumento } from '../documento/dto/create-documento.dto';
 import { AuthService } from '../auth/auth.service';
+import { CorrigirEtapaDto } from './dto/corrigir-etapa.dto';
 import { CreateMatriculaDto } from './dto/create-matricula.dto';
 import { DecisaoCoordenadorDto, DecisaoCoordenadorResponseDto } from './dto/decisao-coordenador.dto';
 import { MatriculaDetalheResponseDto } from './dto/matricula-detalhe-response.dto';
@@ -239,6 +240,81 @@ export class MatriculaService {
           protocolo: matriculaId.toString(),
           status: matricula.status,
           decisao: { ...decisao, id: decisao.id.toString() },
+        };
+      },
+      { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
+    );
+  }
+
+  /**
+   * Corrige a etapa pela matrícula (a turma só aceita catequizandos da etapa da matrícula).
+   * Com catequizando em turma, a nova turma (da nova etapa) é obrigatória e a troca é atômica.
+   * O motivo fica no histórico de decisões da matrícula; a frequência já registrada não é alterada.
+   */
+  async corrigirEtapa(idParam: string, usuarioIdParam: string, dto: CorrigirEtapaDto) {
+    const matriculaId = this.parseId(idParam, 'ID de matrícula inválido.');
+    const usuarioId = this.parseId(usuarioIdParam, 'Identificador inválido.');
+    const novaEtapaId = this.parseId(dto.etapaId, 'ID de etapa inválido.');
+    const novaTurmaId = dto.turmaId ? this.parseId(dto.turmaId, 'ID de turma inválido.') : null;
+
+    return this.prisma.$transaction(
+      async (tx) => {
+        const matricula = await tx.matricula.findUnique({
+          where: { id: matriculaId },
+          select: {
+            id: true,
+            etapaId: true,
+            etapa: { select: { nome: true } },
+            catequizando: { select: { id: true, turmaId: true } },
+          },
+        });
+        if (!matricula) throw new NotFoundException('Matrícula não encontrada.');
+        if (matricula.etapaId === novaEtapaId) {
+          throw new BadRequestException('A matrícula já está nesta etapa.');
+        }
+        const etapa = await tx.etapaCatequetica.findFirst({
+          where: { id: novaEtapaId, ativa: true },
+          select: { id: true, nome: true },
+        });
+        if (!etapa) throw new BadRequestException('Etapa inexistente ou inativa.');
+
+        const catequizando = matricula.catequizando;
+        if (!catequizando && novaTurmaId) {
+          throw new BadRequestException('Matrícula sem catequizando: não há turma para alterar.');
+        }
+        if (catequizando?.turmaId && !novaTurmaId) {
+          throw new BadRequestException('O catequizando está em turma: escolha uma turma da nova etapa.');
+        }
+
+        let turmaNome: string | null = null;
+        if (catequizando && novaTurmaId) {
+          const turma = await tx.turma.findUnique({
+            where: { id: novaTurmaId },
+            select: { id: true, nome: true, ativa: true, etapaId: true },
+          });
+          if (!turma) throw new NotFoundException('Turma não encontrada.');
+          if (turma.ativa === false) throw new BadRequestException('A turma de destino está inativa.');
+          if (turma.etapaId !== novaEtapaId) {
+            throw new BadRequestException('Turma incompatível: pertence a outra etapa catequética.');
+          }
+          turmaNome = turma.nome;
+          await tx.catequizando.update({ where: { id: catequizando.id }, data: { turmaId: turma.id } });
+        }
+
+        await tx.matricula.update({ where: { id: matriculaId }, data: { etapaId: novaEtapaId } });
+        await tx.matriculaDecisao.create({
+          data: {
+            matriculaId,
+            usuarioId,
+            etapa: 'COORDENADOR',
+            resultado: 'CORRECAO_ETAPA',
+            parecer: `Etapa alterada de ${matricula.etapa.nome} para ${etapa.nome}${turmaNome ? `; turma: ${turmaNome}` : ''}. Motivo: ${dto.motivo}`,
+          },
+        });
+        return {
+          matriculaId: matriculaId.toString(),
+          etapa: { id: etapa.id.toString(), nome: etapa.nome },
+          turma: turmaNome && novaTurmaId ? { id: novaTurmaId.toString(), nome: turmaNome } : null,
         };
       },
       { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },

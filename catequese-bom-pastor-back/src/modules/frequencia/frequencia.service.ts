@@ -10,6 +10,7 @@ import { PrismaService } from '../../common/prisma/prisma.service';
 import { RegistrarFrequenciaDto, AtualizarFrequenciaDto, StatusFrequencia } from './dto/frequencia.dto';
 import { USER_ROLES, UserRole } from '../../common/constants/user-roles';
 import { parseId } from '../../common/utils/parse-id';
+import { avaliarFrequencia, carregarConfiguracaoFrequencia } from './alerta-frequencia';
 import { ENCONTRO_NAO_CANCELADO, PREFIXO_CANCELADO, estaCancelado, resumoChamada } from './chamada';
 
 const toId = parseId;
@@ -214,6 +215,104 @@ export class FrequenciaService {
     if (userRole !== USER_ROLES.COORDENADOR && userRole !== USER_ROLES.ADMINISTRADOR) {
       throw new ForbiddenException('Sem permissão para visualizar frequência da turma');
     }
+  }
+
+  /**
+   * Acompanhamento para o Dashboard (Coordenador/Administrador), com os mesmos critérios das estatísticas da turma:
+   * encontros cancelados ficam de fora; chamada PENDENTE = nenhum registro, PARCIAL = parte da turma.
+   * Só entram encontros que já aconteceram (data anterior a agora): encontro futuro não é chamada pendente.
+   * Turma sem catequizandos não tem chamada a fazer.
+   */
+  async acompanhamento(userRole: UserRole, agora: Date = new Date()) {
+    this.exigirCoordenacao(userRole);
+    // limite e mínimo vêm do banco a cada consulta: salvar a configuração reflete nos alertas na hora
+    const { limitePercentual: limite, minimoRegistros } = await carregarConfiguracaoFrequencia(this.prisma);
+
+    const turmas = await this.prisma.turma.findMany({
+      select: { id: true, nome: true, _count: { select: { catequizandos: true } } },
+      orderBy: [{ nome: 'asc' }, { id: 'asc' }],
+    });
+    const comAlunos = turmas.filter((t) => t._count.catequizandos > 0);
+    const ids = comAlunos.map((t) => t.id);
+    // mesmo critério de ENCONTRO_NAO_CANCELADO, sem `as const` (o Prisma não aceita o tipo readonly)
+    const naoCancelados = { OR: [{ observacoes: null }, { NOT: { observacoes: { startsWith: PREFIXO_CANCELADO } } }] };
+
+    const [encontros, porCatequizando] = ids.length
+      ? await Promise.all([
+          this.prisma.encontroCatequetico.findMany({
+            where: { turmaId: { in: ids }, data: { lt: agora }, AND: [naoCancelados] },
+            select: { id: true, turmaId: true, _count: { select: { frequencias: true } } },
+          }),
+          this.prisma.frequencia.groupBy({
+            by: ['catequizandoId', 'status'],
+            where: { encontro: { turmaId: { in: ids }, ...naoCancelados }, catequizando: { turmaId: { in: ids } } },
+            _count: { _all: true },
+          }),
+        ])
+      : [[], []];
+
+    const resumoTurma = new Map(
+      comAlunos.map((t) => [t.id.toString(), { turmaId: t.id.toString(), nome: t.nome, pendentes: 0, parciais: 0, abaixoDoLimite: 0 }]),
+    );
+    const esperadosPorTurma = new Map(comAlunos.map((t) => [t.id.toString(), t._count.catequizandos]));
+    for (const e of encontros) {
+      const chave = e.turmaId.toString();
+      const situacao = resumoChamada(e._count.frequencias, esperadosPorTurma.get(chave) ?? 0).situacao;
+      const resumo = resumoTurma.get(chave);
+      if (!resumo) continue;
+      if (situacao === 'PENDENTE') resumo.pendentes++;
+      else if (situacao === 'PARCIAL') resumo.parciais++;
+    }
+
+    const contagem = new Map<string, { presentes: number; total: number }>();
+    for (const g of porCatequizando) {
+      const chave = g.catequizandoId.toString();
+      const atual = contagem.get(chave) ?? { presentes: 0, total: 0 };
+      atual.total += g._count._all;
+      if (g.status === StatusFrequencia.PRESENTE) atual.presentes += g._count._all;
+      contagem.set(chave, atual);
+    }
+    const alunos = contagem.size
+      ? await this.prisma.catequizando.findMany({
+          where: { id: { in: [...contagem.keys()].map((k) => BigInt(k)) } },
+          select: { id: true, nome: true, turmaId: true },
+        })
+      : [];
+    const abaixo = alunos
+      .map((a) => {
+        const c = contagem.get(a.id.toString()) ?? { presentes: 0, total: 0 };
+        return { a, c, ...avaliarFrequencia(c.presentes, c.total, limite, minimoRegistros) };
+      })
+      .filter((x) => x.abaixoDoLimite && x.a.turmaId)
+      .sort((x, y) => x.percentualPresenca - y.percentualPresenca || x.a.nome.localeCompare(y.a.nome, 'pt-BR'));
+    for (const x of abaixo) {
+      const resumo = resumoTurma.get(x.a.turmaId!.toString());
+      if (resumo) resumo.abaixoDoLimite++;
+    }
+
+    const turmasAcompanhadas = [...resumoTurma.values()].filter((t) => t.pendentes || t.parciais || t.abaixoDoLimite);
+    return {
+      limitePercentual: limite,
+      minimoRegistros,
+      geradoEm: agora.toISOString(),
+      catequizandosAbaixoDoLimite: {
+        total: abaixo.length,
+        itens: abaixo.slice(0, 10).map((x) => ({
+          catequizandoId: x.a.id.toString(),
+          nome: x.a.nome,
+          turmaId: x.a.turmaId!.toString(),
+          turmaNome: resumoTurma.get(x.a.turmaId!.toString())?.nome ?? '',
+          percentualPresenca: x.percentualPresenca,
+          registros: x.c.total,
+        })),
+      },
+      chamadas: {
+        pendentes: [...resumoTurma.values()].reduce((n, t) => n + t.pendentes, 0),
+        parciais: [...resumoTurma.values()].reduce((n, t) => n + t.parciais, 0),
+        turmasComPendencia: [...resumoTurma.values()].filter((t) => t.pendentes || t.parciais).length,
+      },
+      turmas: turmasAcompanhadas,
+    };
   }
 
   /** Registros individuais de frequência da turma (uma linha por catequizando/encontro), para análise da coordenação. */

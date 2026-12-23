@@ -1,4 +1,4 @@
-import { Body, Controller, Delete, Get, Param, Post, Put, UploadedFile, UseInterceptors } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Param, Post, Put, Query, UploadedFile, UseInterceptors } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { Type } from 'class-transformer';
 import {
@@ -26,6 +26,16 @@ import { AreaCatequistaService } from './area-catequista.service';
 
 class EventoDto {
   @IsString() @Matches(/^[1-9]\d{0,18}$/) turmaId: string;
+  @IsString() @IsNotEmpty() @MaxLength(200) titulo: string;
+  @IsDateString() dataEvento: string;
+  @IsOptional() @IsString() @MaxLength(4000) descricao?: string;
+  @IsOptional() @IsString() @MaxLength(200) local?: string;
+  @IsBoolean() obrigatorio: boolean;
+}
+
+class EventoAdminDto {
+  // sem turma = evento geral da catequese
+  @IsOptional() @IsString() @Matches(/^[1-9]\d{0,18}$/) turmaId?: string;
   @IsString() @IsNotEmpty() @MaxLength(200) titulo: string;
   @IsDateString() dataEvento: string;
   @IsOptional() @IsString() @MaxLength(4000) descricao?: string;
@@ -183,6 +193,9 @@ export class AdministracaoTurmaController {
   @Get('catequistas') catequistas() {
     return this.service.catequistas();
   }
+  @Get('catequistas-vinculos') catequistasVinculos() {
+    return this.service.catequistasComTurmas();
+  }
   @Get('catequizandos-disponiveis') catequizandos() {
     return this.service.catequizandosDisponiveis();
   }
@@ -192,7 +205,30 @@ export class AdministracaoTurmaController {
   @Post(':id/catequistas') vincularCatequista(@Param('id') id: string, @Body() dto: LiberacaoDto) {
     return this.service.vincularCatequista(id, dto.catequistaId);
   }
+  // Remove apenas o vínculo catequista-turma; encontros e frequência já registrados não são alterados.
+  @Delete(':id/catequistas/:catequistaId') desvincularCatequista(
+    @Param('id') id: string,
+    @Param('catequistaId') catequistaId: string,
+  ) {
+    return this.service.desvincularCatequista(id, catequistaId);
+  }
   @Post(':id/catequizandos') vincularCatequizando(@Param('id') id: string, @Body() dto: CatequizandoDto) {
     return this.service.vincularCatequizando(id, dto.catequizandoId);
+  }
+}
+
+// Cronograma de eventos: Administrador e Coordenador consultam; eventos gerais só o Administrador cria/edita. Sem exclusão.
+@Controller('administracao/eventos')
+@Roles(USER_ROLES.ADMINISTRADOR, USER_ROLES.COORDENADOR)
+export class AdministracaoEventoController {
+  constructor(private readonly service: AreaCatequistaService) {}
+  @Get() listar(@Query('turmaId') turmaId?: string) {
+    return this.service.eventosAdmin(turmaId);
+  }
+  @Post() criar(@GetUser('perfis') perfis: string[], @Body() dto: EventoAdminDto) {
+    return this.service.criarEventoAdmin(perfis, dto);
+  }
+  @Put(':id') editar(@GetUser('perfis') perfis: string[], @Param('id') id: string, @Body() dto: EventoAdminDto) {
+    return this.service.editarEventoAdmin(perfis, id, dto);
   }
 }
