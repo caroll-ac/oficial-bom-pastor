@@ -1,316 +1,74 @@
-# Sistema de Gestão Catequética - Bom Pastor
+# Catequese Bom Pastor
 
-Sistema web moderno para gerenciamento de catequese paroquial, permitindo o controle de matrículas, catequizandos, frequência, conteúdos catequéticos, comunicação e eventos.
+Plataforma web para a gestão da catequese paroquial: matrículas e rematrículas, catequizandos e turmas, encontros, frequência, conteúdos catequéticos, cronograma de eventos e comunicação entre a paróquia e as famílias.
 
----
+O projeto substitui fichas, planilhas e grupos de mensagens por um sistema único, com controle de acesso por perfil e rastreabilidade das decisões da coordenação.
 
-## Objetivo
+## Perfis de acesso
 
-O projeto tem como objetivo modernizar a gestão da catequese, substituindo processos manuais realizados por meio de fichas, planilhas e aplicativos de mensagens, oferecendo uma plataforma centralizada para responsáveis, catequistas, secretaria e coordenação.
+Um usuário pode ter mais de um perfil. A autorização é sempre calculada no backend, a partir dos perfis atuais do usuário no banco.
 
----
+| Perfil | Responsabilidades principais |
+| --- | --- |
+| Responsável | Solicita matrícula e rematrícula, acompanha filhos, frequência, encontros, documentos e eventos; troca mensagens com a catequese. |
+| Catequista | Consulta as turmas e os conteúdos liberados para ele, cria encontros, registra a chamada, acessa materiais e responde mensagens. |
+| Secretaria | Confere documentos, emite pareceres de matrícula, consulta catequizandos e acompanha rematrículas. |
+| Coordenador | Administra a operação catequética: turmas, vínculos de catequistas e catequizandos, correção de etapa, conteúdos, encontros, frequência, eventos de turma, decisões de matrícula e rematrícula, alertas de frequência. |
+| Administrador | Tudo o que o Coordenador faz e, de forma exclusiva: usuários e perfis, cadastro de catequistas, exclusões, período de rematrícula, eventos gerais e configurações administrativas. |
 
-# Principais Funcionalidades
+A matriz detalhada está em [docs/ARQUITETURA.md](docs/ARQUITETURA.md).
 
-## Matrículas
+## Tecnologias
 
-- Solicitação online de matrícula.
-- Envio de documentos obrigatórios.
-- Análise documental pela secretaria.
-- Aprovação ou rejeição pelo coordenador.
-- Criação automática de acesso para responsáveis após aprovação.
+- **Backend:** Node.js, NestJS, TypeScript, Prisma ORM 5, PostgreSQL, autenticação JWT, e-mail via SMTP, armazenamento de objetos compatível com S3.
+- **Frontend:** React 18, TypeScript, Vite, Tailwind CSS, shadcn/ui, React Router, React Query, React Hook Form e Zod.
+- **Infraestrutura de desenvolvimento:** Docker Compose (PostgreSQL, MinIO e pgAdmin).
 
-## Gestão de Catequizandos
-
-- Cadastro de catequizandos.
-- Histórico catequético.
-- Promoção entre etapas.
-- Controle de situação do catequizando.
-- Registro de sacramentos.
-- Renovação de inscrição anual.
-
-## Gestão de Turmas
-
-- Cadastro de turmas.
-- Associação de catequistas.
-- Controle de etapas catequéticas.
-- Transferência de catequizandos entre turmas.
-
-## Frequência
-
-- Realização de chamadas.
-- Controle de presença.
-- Justificativas de faltas.
-- Controle de reposições.
-- Cálculo de frequência.
-
-## Conteúdo Catequético
-
-- Cadastro de conteúdos catequéticos.
-- Disponibilização para catequistas.
-- Associação de conteúdos aos encontros.
-- Biblioteca de materiais de apoio.
-
-## Comunicação
-
-- Mensagens entre usuários.
-- Comunicados gerais.
-- Comunicados por turma.
-- Notificações.
-
-## Eventos
-
-- Cadastro de eventos.
-- Controle de participação.
-- Registro de presença.
-
----
-
-# Perfis de Usuário
-
-## Responsável
-
-- Solicitar matrícula.
-- Acompanhar catequizandos.
-- Consultar frequência.
-- Consultar conteúdos.
-- Consultar eventos.
-- Enviar documentos.
-- Justificar faltas.
-- Enviar mensagens.
-
-## Catequista
-
-- Visualizar turmas.
-- Registrar conteúdos.
-- Realizar chamadas.
-- Gerenciar reposições.
-- Consultar materiais.
-- Responder mensagens.
-
-## Secretaria
-
-- Conferir documentos.
-- Analisar matrículas.
-- Emitir pareceres.
-- Atualizar cadastros.
-- Gerar relatórios administrativos.
-
-## Administrador
-
-- Aprovação de matrículas.
-- Gestão de turmas e catequistas.
-- Gestão de etapas catequéticas.
-- Publicação de comunicados.
-- Disponibilização de conteúdos.
-- Geração de relatórios gerenciais.
-
----
-
-# Tecnologias
-
-## Frontend
-
-- React 18+
-- TypeScript
-- Vite
-- Tailwind CSS
-- Shadcn/UI
-- React Router
-
-## Backend
-
-- Node.js
-- NestJS
-- TypeScript
-- Prisma ORM
-- JWT Authentication
-- AWS S3 (Armazenamento de documentos)
-- Nodemailer (Envio de e-mails)
-
-## Banco de Dados
-
-- PostgreSQL
-
-## Ferramentas
-
-- Git & GitHub
-- Prisma Studio
-- Postman
-- Docker (para deploy)
-
----
-
-# Estrutura do Projeto
+## Estrutura do repositório
 
 ```text
 oficial-bom-pastor/
-│
-├── catequese-bom-pastor-back/    # Backend NestJS
-│   ├── prisma/
-│   │   ├── schema.prisma
-│   │   ├── seed.ts
-│   │   └── migrations/
-│   ├── src/
-│   │   ├── common/              # Guards, decorators, filters, storage
-│   │   ├── modules/             # Módulos de negócio
-│   │   │   ├── alunos/
-│   │   │   ├── auth/
-│   │   │   ├── pre-matriculas/
-│   │   │   ├── renovacoes/
-│   │   │   ├── comunicacao/
-│   │   │   ├── notificacoes/
-│   │   │   └── ...
-│   │   ├── app.module.ts
-│   │   └── main.ts
-│   ├── package.json
-│   ├── tsconfig.json
-│   └── .env.example
-│
-├── catequese-bom-pastor-front/   # Frontend React
-│   ├── src/
-│   │   ├── components/          # Componentes reutilizáveis
-│   │   ├── pages/               # Páginas por role
-│   │   ├── hooks/               # Custom hooks
-│   │   ├── contexts/            # Context API
-│   │   ├── lib/                 # Utilitários e API
-│   │   ├── services/            # Chamadas de API
-│   │   ├── types/               # Tipos TypeScript
-│   │   ├── App.tsx
-│   │   └── main.tsx
-│   ├── index.html
-│   ├── package.json
-│   ├── vite.config.ts
-│   └── tailwind.config.ts
-│
-├── README.md                      # Este arquivo
-├── README_BACKEND.md              # Documentação do backend
-├── README_FRONTEND.md             # Documentação do frontend
-│
-└── .gitignore
+├── catequese-bom-pastor-back/    API NestJS, schema Prisma, migrations, seeds e testes
+├── catequese-bom-pastor-front/   Aplicação React (SPA)
+└── docs/                         Arquitetura, operação e histórico de mudanças
 ```
 
----
+## Início rápido
 
-# Setup Inicial
-
-## Pré-requisitos
-
-- Node.js 18+
-- npm ou yarn
-- PostgreSQL 14+
-- Git
-
-## Backend
+Pré-requisitos: Node.js 18+ (LTS), PostgreSQL 14+ (ou Docker) e Git.
 
 ```bash
+# Backend
 cd catequese-bom-pastor-back
-
-# Instalar dependências
 npm install
+cp .env.example .env          # ajuste DATABASE_URL, segredos JWT, SMTP e S3
+npm run prisma:deploy         # aplica as migrations existentes
+npm run start:dev             # http://localhost:3000  (Swagger em /api/docs)
 
-# Configurar variáveis de ambiente
-cp .env.example .env
-
-# Executar migrations
-npx prisma migrate dev
-
-# Executar seed
-npx prisma db seed
-
-# Iniciar servidor
-npm run start:dev
-```
-
-## Frontend
-
-```bash
+# Frontend (outro terminal)
 cd catequese-bom-pastor-front
-
-# Instalar dependências
 npm install
-
-# Configurar variáveis de ambiente
-cp .env.example .env
-
-# Iniciar servidor de desenvolvimento
-npm run dev
+npm run dev                   # http://localhost:5173
 ```
 
----
+Seeds, testes, migrations e implantação estão descritos em [docs/OPERACAO.md](docs/OPERACAO.md). Os seeds só rodam em bancos de desenvolvimento ou homologação, nunca no banco principal.
 
-# Modelo de Dados
+## Qualidade
 
-Entidades principais:
+- Backend: `npm test` (unitários), `npm run test:e2e` (exige banco de testes), `npm run lint` e `npm run build`.
+- Frontend: `npm run lint` e `npm run build` (executa o type-check).
+- Regras de negócio sensíveis (permissões, frequência, matrícula) têm testes automatizados próprios.
 
-```
-administrador
-responsavel
-catequista
+## Documentação
 
-turma
-turmaCatequista
+| Documento | Conteúdo |
+| --- | --- |
+| [docs/ARQUITETURA.md](docs/ARQUITETURA.md) | Autorização, perfis e permissões, regras de frequência, vínculo catequizando-turma e decisões de projeto em andamento. |
+| [docs/OPERACAO.md](docs/OPERACAO.md) | Ambiente, variáveis, migrations, seeds, testes, homologação e solução de problemas. |
+| [docs/CHANGELOG.md](docs/CHANGELOG.md) | Histórico de mudanças por entrega. |
+| [catequese-bom-pastor-back/README.md](catequese-bom-pastor-back/README.md) | Referência da API (autenticação, matrícula, rematrícula, áreas por perfil). |
+| [catequese-bom-pastor-front/README.md](catequese-bom-pastor-front/README.md) | Organização e convenções do frontend. |
 
-catequizando
-catequizandoDocumento
-
-preMatricula
-documento
-renovacao
-
-inscricao
-pagamento
-
-evento
-musica
-
-lojaItem
-
-mensagem
-notificacao
-```
-
----
-
-# Autenticação
-
-O sistema utiliza JWT (JSON Web Tokens) para autenticação:
-
-- Login com email e senha
-- Geração de token JWT
-- Refresh tokens para renovação de sessão
-- Guards de autenticação e autorização baseados em perfis
-
----
-
-# Status do Projeto
-
-✅ Estrutura base finalizada
-
-✅ Autenticação implementada
-
-✅ Módulo de pré-matrículas implementado
-
-✅ Módulo de renovações implementado
-
-✅ Seed com dados de login (4 perfis)
-
-⏳ Testes automatizados
-
-⏳ Documentação de API
-
----
-
-# Contribuindo
-
-1. Clone o repositório
-2. Crie uma branch para sua feature (`git checkout -b feature/minha-feature`)
-3. Commit suas mudanças (`git commit -am 'Add feature'`)
-4. Push para a branch (`git push origin feature/minha-feature`)
-5. Abra um Pull Request
-
----
-
-# Licença
+## Licença
 
 MIT

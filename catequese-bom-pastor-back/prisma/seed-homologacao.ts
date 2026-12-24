@@ -1,5 +1,6 @@
 import { Prisma, PrismaClient } from '@prisma/client';
 import * as bcrypt from 'bcrypt';
+import { VinculoTurmaService } from '../src/modules/vinculos-turma/vinculo-turma.service';
 
 // P0: Validação de segurança - evita execução em produção
 if (process.env.NODE_ENV !== 'development') {
@@ -13,6 +14,8 @@ if (!process.env.DATABASE_URL || !process.env.DATABASE_URL.includes('homolog')) 
 }
 
 const prisma = new PrismaClient();
+// Única porta de escrita de Catequizando.turmaId: turma atual e histórico de vínculos sempre juntos.
+const vinculos = new VinculoTurmaService();
 
 interface UsuarioData {
   nome: string;
@@ -515,9 +518,18 @@ async function main() {
         });
 
         if (catequizando && catequizando.turmaId !== turmaId) {
-          await prisma.catequizando.update({
-            where: { id: catequizandoId },
-            data: { turmaId },
+          const executorId = usuariosMap.get('coordenador@teste.local')!.id;
+          await prisma.$transaction(async (tx) => {
+            if (catequizando.turmaId === null) {
+              await vinculos.abrir(tx, { catequizandoId, turmaId, origem: 'ATRIBUICAO', usuarioId: executorId });
+            } else {
+              await vinculos.remanejar(tx, {
+                catequizandoId,
+                turmaDestinoId: turmaId,
+                origem: 'REMANEJAMENTO',
+                usuarioId: executorId,
+              });
+            }
           });
           console.log(`  ✅ Catequizando vinculado à turma ${turmaId}`);
         } else if (catequizando?.turmaId === turmaId) {
@@ -548,7 +560,6 @@ async function main() {
       const criado = await prisma.catequizando.create({
         data: {
           responsavelId,
-          turmaId: filho.turmaId,
           nome: filho.nome,
           dataNascimento: new Date(2016, 4, 10),
           sexo: 'F',
@@ -558,7 +569,14 @@ async function main() {
           dataIngresso: new Date(),
         },
       });
-      if (filho.turmaId) filhoComTurmaId = criado.id;
+      if (filho.turmaId) {
+        const turmaInicial = filho.turmaId;
+        const executorId = usuariosMap.get('coordenador@teste.local')!.id;
+        await prisma.$transaction((tx) =>
+          vinculos.abrir(tx, { catequizandoId: criado.id, turmaId: turmaInicial, origem: 'ATRIBUICAO', usuarioId: executorId }),
+        );
+        filhoComTurmaId = criado.id;
+      }
       console.log(`  ✅ Criado: ${filho.nome}`);
     }
     console.log();

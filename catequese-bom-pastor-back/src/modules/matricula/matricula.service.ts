@@ -15,6 +15,7 @@ import { DecisaoCoordenadorDto, DecisaoCoordenadorResponseDto } from './dto/deci
 import { MatriculaDetalheResponseDto } from './dto/matricula-detalhe-response.dto';
 import { MatriculaResponseDto } from './dto/matricula-response.dto';
 import { ParecerSecretariaDto, ParecerSecretariaResponseDto } from './dto/parecer-secretaria.dto';
+import { VinculoTurmaService } from '../vinculos-turma/vinculo-turma.service';
 
 @Injectable()
 export class MatriculaService {
@@ -26,6 +27,7 @@ export class MatriculaService {
     private readonly mailer: MailerService,
     private readonly config: ConfigService,
     private readonly storage: S3StorageService,
+    private readonly vinculos: VinculoTurmaService,
   ) {}
 
   async listarEtapas() {
@@ -298,7 +300,24 @@ export class MatriculaService {
             throw new BadRequestException('Turma incompatível: pertence a outra etapa catequética.');
           }
           turmaNome = turma.nome;
-          await tx.catequizando.update({ where: { id: catequizando.id }, data: { turmaId: turma.id } });
+          // Turma e histórico mudam juntos; se o catequizando já está nesta turma, nada é movimentado.
+          if (catequizando.turmaId === null) {
+            await this.vinculos.abrir(tx, {
+              catequizandoId: catequizando.id,
+              turmaId: turma.id,
+              origem: 'CORRECAO_ETAPA',
+              usuarioId,
+              motivo: dto.motivo,
+            });
+          } else {
+            await this.vinculos.remanejar(tx, {
+              catequizandoId: catequizando.id,
+              turmaDestinoId: turma.id,
+              origem: 'CORRECAO_ETAPA',
+              usuarioId,
+              motivo: dto.motivo,
+            });
+          }
         }
 
         await tx.matricula.update({ where: { id: matriculaId }, data: { etapaId: novaEtapaId } });

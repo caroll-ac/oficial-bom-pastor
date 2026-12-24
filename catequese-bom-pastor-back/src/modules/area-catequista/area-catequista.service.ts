@@ -1,20 +1,18 @@
-import {
-  BadRequestException,
-  ConflictException,
-  ForbiddenException,
-  Injectable,
-  Logger,
-  NotFoundException,
-} from '@nestjs/common';
+import { BadRequestException, ForbiddenException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { USER_ROLES } from '../../common/constants/user-roles';
 import { PrismaService } from '../../common/prisma/prisma.service';
 import { DocumentUpload, validateDocumentUpload } from '../../common/storage/document-upload';
 import { S3StorageService } from '../../common/storage/s3-storage.service';
 import { filtroConteudoAcessivel } from '../conteudos/acesso-conteudo';
-import { ERRO_CONTEUDO_INCOMPATIVEL, ERRO_CONTEUDO_NAO_LIBERADO, EncontrosService } from '../encontros/encontros.service';
+import {
+  ERRO_CONTEUDO_INCOMPATIVEL,
+  ERRO_CONTEUDO_NAO_LIBERADO,
+  EncontrosService,
+} from '../encontros/encontros.service';
 import { StatusFrequencia } from '../frequencia/dto/frequencia.dto';
 import { FrequenciaService } from '../frequencia/frequencia.service';
+import { VinculoTurmaService } from '../vinculos-turma/vinculo-turma.service';
 
 type EventoInput = {
   turmaId: string;
@@ -36,6 +34,7 @@ export class AreaCatequistaService {
     private readonly storage: S3StorageService,
     private readonly encontrosService: EncontrosService,
     private readonly frequenciaService: FrequenciaService,
+    private readonly vinculos: VinculoTurmaService,
   ) {}
 
   private id(value: string): bigint {
@@ -134,7 +133,10 @@ export class AreaCatequistaService {
     const vinculos = etapaIds.length
       ? await this.prisma.turmaCatequista.findMany({
           where: { turma: { ativa: true, etapaId: { in: etapaIds } }, catequista: { usuario: { ativo: true } } },
-          select: { turma: { select: { etapaId: true } }, catequista: { select: { id: true, usuario: { select: { nome: true } } } } },
+          select: {
+            turma: { select: { etapaId: true } },
+            catequista: { select: { id: true, usuario: { select: { nome: true } } } },
+          },
         })
       : [];
     return conteudos.map((item) => {
@@ -307,19 +309,21 @@ export class AreaCatequistaService {
     return { removido: count > 0 };
   }
 
-  async vincularCatequizando(turma: string, catequizando: string) {
+  async vincularCatequizando(turma: string, catequizando: string, usuario: string) {
     const turmaId = this.id(turma),
-      catequizandoId = this.id(catequizando);
+      catequizandoId = this.id(catequizando),
+      usuarioId = this.id(usuario);
     return this.prisma.$transaction(
       async (tx) => {
         if (!(await tx.turma.findUnique({ where: { id: turmaId }, select: { id: true } })))
           throw new NotFoundException('Turma não encontrada.');
-        const aluno = await tx.catequizando.updateMany({
-          where: { id: catequizandoId, turmaId: null },
-          data: { turmaId },
+        await this.vinculos.abrir(tx, {
+          catequizandoId,
+          turmaId,
+          origem: 'ATRIBUICAO',
+          usuarioId,
+          mensagemConflito: 'Catequizando não encontrado ou já alocado; transferências não são permitidas.',
         });
-        if (!aluno.count)
-          throw new ConflictException('Catequizando não encontrado ou já alocado; transferências não são permitidas.');
         return { vinculado: true };
       },
       { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
@@ -398,7 +402,13 @@ export class AreaCatequistaService {
         });
         if (!automatico) return { revogado: true, alteradas: 0, restringido: false };
         await tx.disponibilizacaoConteudo.create({
-          data: { conteudoId, catequistaId, usuarioLiberadorId: usuarioId, ativo: false, observacao: 'Restrição individual' },
+          data: {
+            conteudoId,
+            catequistaId,
+            usuarioLiberadorId: usuarioId,
+            ativo: false,
+            observacao: 'Restrição individual',
+          },
         });
         return { revogado: true, alteradas: 0, restringido: true };
       },

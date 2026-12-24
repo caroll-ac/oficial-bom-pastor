@@ -1,6 +1,7 @@
 import { BadRequestException, ConflictException, ForbiddenException, NotFoundException } from '@nestjs/common';
 import { USER_ROLES } from '../../common/constants/user-roles';
 import { CatequizandosService } from './alunos.service';
+import { VinculoTurmaService } from '../vinculos-turma/vinculo-turma.service';
 
 describe('CatequizandosService – create, update, documentos e remove', () => {
   const prisma = {
@@ -10,19 +11,27 @@ describe('CatequizandosService – create, update, documentos e remove', () => {
       findUnique: jest.fn(),
       update: jest.fn(),
       delete: jest.fn(),
+      updateMany: jest.fn(),
     },
+    catequizandoTurmaVinculo: { findFirst: jest.fn(), updateMany: jest.fn(), create: jest.fn() },
+    $transaction: jest.fn(),
     responsavel: { findUnique: jest.fn() },
     turma: { findUnique: jest.fn() },
     documento: { findFirst: jest.fn() },
   };
   const documentos = { atualizar: jest.fn() };
-  const service = new CatequizandosService(prisma as any, documentos as any);
+  const service = new CatequizandosService(prisma as any, documentos as any, new VinculoTurmaService());
   const novo = { nome: 'Filho', dataNascimento: '2016-05-01' };
   const lido = { id: 5n, nome: 'Filho', turma: null, matricula: null, responsavel: { id: 9n, usuario: {} } };
 
   beforeEach(() => {
     jest.resetAllMocks();
     prisma.catequizando.findFirst.mockResolvedValue(lido);
+    prisma.$transaction.mockImplementation(async (fn: (tx: typeof prisma) => Promise<unknown>) => fn(prisma));
+    prisma.catequizando.updateMany.mockResolvedValue({ count: 1 });
+    prisma.catequizandoTurmaVinculo.findFirst.mockResolvedValue({ id: 100n, turmaId: 1n, inicioEm: null });
+    prisma.catequizandoTurmaVinculo.updateMany.mockResolvedValue({ count: 1 });
+    prisma.catequizandoTurmaVinculo.create.mockResolvedValue({ id: 101n });
   });
 
   describe('create', () => {
@@ -66,7 +75,13 @@ describe('CatequizandosService – create, update, documentos e remove', () => {
       await service.create({ ...novo, responsavelId: '9', turmaId: '3' } as any, '1', USER_ROLES.COORDENADOR);
       const data = prisma.catequizando.create.mock.calls[0][0].data;
       expect(data.responsavelId).toBe(9n);
-      expect(data.turmaId).toBe(3n);
+      // a turma inicial não é gravada no create: nasce com o vínculo histórico, na mesma transação
+      expect(data.turmaId).toBeUndefined();
+      expect(prisma.$transaction).toHaveBeenCalledTimes(1);
+      expect(prisma.catequizando.updateMany).toHaveBeenCalledWith({ where: { id: 5n, turmaId: null }, data: { turmaId: 3n } });
+      expect(prisma.catequizandoTurmaVinculo.create.mock.calls[0][0].data).toEqual(
+        expect.objectContaining({ catequizandoId: 5n, turmaId: 3n, origem: 'ATRIBUICAO', usuarioInicioId: 1n }),
+      );
     });
 
     it.each([USER_ROLES.CATEQUISTA, undefined])('perfil %s não cria', async (role) => {
@@ -143,7 +158,7 @@ describe('CatequizandosService – create, update, documentos e remove', () => {
   });
 
   describe('remove', () => {
-    const vazio = { frequencias: 0, reposicoes: 0, participacoes: 0, sacramentos: 0, renovacoes: 0 };
+    const vazio = { frequencias: 0, reposicoes: 0, participacoes: 0, sacramentos: 0, renovacoes: 0, vinculosTurma: 0 };
 
     it('só administrador', async () => {
       await expect(service.remove('5', '1', USER_ROLES.COORDENADOR)).rejects.toThrow(ForbiddenException);
@@ -154,6 +169,9 @@ describe('CatequizandosService – create, update, documentos e remove', () => {
       await expect(service.remove('5', '1', USER_ROLES.ADMINISTRADOR)).rejects.toThrow(ConflictException);
       prisma.catequizando.findUnique.mockResolvedValue({ matriculaId: null, _count: { ...vazio, frequencias: 3 } });
       await expect(service.remove('5', '1', USER_ROLES.ADMINISTRADOR)).rejects.toThrow(ConflictException);
+      // vínculos históricos com turma (mesmo sem matrícula ou frequência) também impedem a exclusão
+      prisma.catequizando.findUnique.mockResolvedValue({ matriculaId: null, _count: { ...vazio, vinculosTurma: 1 } });
+      await expect(service.remove('5', '1', USER_ROLES.ADMINISTRADOR)).rejects.toThrow(/turma/);
       expect(prisma.catequizando.delete).not.toHaveBeenCalled();
     });
 

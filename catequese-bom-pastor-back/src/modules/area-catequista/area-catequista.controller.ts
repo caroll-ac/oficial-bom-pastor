@@ -212,8 +212,12 @@ export class AdministracaoTurmaController {
   ) {
     return this.service.desvincularCatequista(id, catequistaId);
   }
-  @Post(':id/catequizandos') vincularCatequizando(@Param('id') id: string, @Body() dto: CatequizandoDto) {
-    return this.service.vincularCatequizando(id, dto.catequizandoId);
+  @Post(':id/catequizandos') vincularCatequizando(
+    @Param('id') id: string,
+    @Body() dto: CatequizandoDto,
+    @GetUser('id') usuarioId: string,
+  ) {
+    return this.service.vincularCatequizando(id, dto.catequizandoId, usuarioId);
   }
 }
 

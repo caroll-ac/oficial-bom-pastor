@@ -4,6 +4,9 @@ import { isUserRole } from '../constants/user-roles';
 import { PrismaService } from '../prisma/prisma.service';
 import { IS_PUBLIC_KEY } from '../../modules/auth/decorators/public.decorator';
 
+/** Marca a requisição cujo usuário e perfis já foram relidos do banco (não são os do token). */
+export const USUARIO_VERIFICADO_NO_BANCO = Symbol('usuarioVerificadoNoBanco');
+
 @Injectable()
 export class CurrentUserGuard implements CanActivate {
   constructor(
@@ -36,6 +39,7 @@ export class CurrentUserGuard implements CanActivate {
       throw new UnauthorizedException('Usuário indisponível.');
     }
     request.user = { id, email: usuario.email, perfis, role: perfis.length === 1 ? perfis[0] : undefined };
+    request[USUARIO_VERIFICADO_NO_BANCO] = true;
     return true;
   }
 }

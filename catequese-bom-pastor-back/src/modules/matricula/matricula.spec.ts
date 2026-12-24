@@ -31,7 +31,8 @@ describe('Matrícula MVP', () => {
     matriculaDecisao: { create: jest.fn() },
     usuario: { findMany: jest.fn(), create: jest.fn() },
     perfil: { findUnique: jest.fn() },
-    catequizando: { findFirst: jest.fn(), create: jest.fn(), update: jest.fn() },
+    catequizando: { findFirst: jest.fn(), create: jest.fn(), update: jest.fn(), updateMany: jest.fn() },
+    catequizandoTurmaVinculo: { findFirst: jest.fn(), updateMany: jest.fn(), create: jest.fn() },
     turma: { findUnique: jest.fn() },
     $queryRaw: jest.fn(),
     $transaction: jest.fn(),
@@ -961,6 +962,11 @@ describe('Matrícula MVP', () => {
       prisma.matricula.update.mockResolvedValue({});
       prisma.catequizando.update.mockResolvedValue({});
       prisma.matriculaDecisao.create.mockResolvedValue({});
+      // vínculo histórico aberto do catequizando (turma 4) e escritas da movimentação, todas na mesma transação simulada
+      prisma.catequizandoTurmaVinculo.findFirst.mockResolvedValue({ id: 100n, turmaId: 4n, inicioEm: null });
+      prisma.catequizandoTurmaVinculo.updateMany.mockResolvedValue({ count: 1 });
+      prisma.catequizandoTurmaVinculo.create.mockResolvedValue({ id: 101n });
+      prisma.catequizando.updateMany.mockResolvedValue({ count: 1 });
     });
 
     it('exige autenticação e restringe a Administrador e Coordenador', async () => {
@@ -990,7 +996,28 @@ describe('Matrícula MVP', () => {
           turma: { id: '5', nome: 'Crisma A' },
         });
       }
-      expect(prisma.catequizando.update).toHaveBeenCalledWith({ where: { id: 3n }, data: { turmaId: 5n } });
+      // a turma não é mais gravada diretamente: o histórico é encerrado/aberto e a turma atual troca junto (CORRECAO_ETAPA)
+      expect(prisma.catequizando.update).not.toHaveBeenCalled();
+      expect(prisma.$transaction).toHaveBeenCalledTimes(2);
+      expect(prisma.catequizandoTurmaVinculo.updateMany).toHaveBeenCalledTimes(2);
+      expect(prisma.catequizandoTurmaVinculo.updateMany).toHaveBeenCalledWith({
+        where: { id: 100n, fimEm: null },
+        data: expect.objectContaining({
+          encerramento: 'CORRECAO_ETAPA',
+          usuarioFimId: 7n,
+          motivo: 'Etapa informada incorretamente na matrícula.',
+        }),
+      });
+      const fim = prisma.catequizandoTurmaVinculo.updateMany.mock.calls[0][0].data.fimEm as Date;
+      const novo = prisma.catequizandoTurmaVinculo.create.mock.calls[0][0].data;
+      expect(novo).toEqual(
+        expect.objectContaining({ catequizandoId: 3n, turmaId: 5n, origem: 'CORRECAO_ETAPA', usuarioInicioId: 7n }),
+      );
+      expect(novo.inicioEm).toEqual(fim); // mesmo instante: sem lacuna nem sobreposição
+      expect(prisma.catequizando.updateMany).toHaveBeenCalledWith({
+        where: { id: 3n, turmaId: 4n },
+        data: { turmaId: 5n },
+      });
       expect(prisma.matricula.update).toHaveBeenCalledWith({ where: { id: 10n }, data: { etapaId: 2n } });
       expect(prisma.matriculaDecisao.create).toHaveBeenCalledWith({
         data: expect.objectContaining({
@@ -1007,6 +1034,8 @@ describe('Matrícula MVP', () => {
       const resposta = await enviar(USER_ROLES.COORDENADOR, { etapaId: '2', motivo: 'Etapa errada' }).expect(200);
       expect(resposta.body.turma).toBeNull();
       expect(prisma.catequizando.update).not.toHaveBeenCalled();
+      expect(prisma.catequizandoTurmaVinculo.create).not.toHaveBeenCalled(); // sem nova turma, nada é movimentado
+      expect(prisma.catequizandoTurmaVinculo.updateMany).not.toHaveBeenCalled();
       expect(prisma.matricula.update).toHaveBeenCalledWith({ where: { id: 10n }, data: { etapaId: 2n } });
     });
 
@@ -1018,6 +1047,8 @@ describe('Matrícula MVP', () => {
       prisma.turma.findUnique.mockResolvedValue({ id: 5n, nome: 'Inativa', ativa: false, etapaId: 2n });
       await enviar(USER_ROLES.COORDENADOR, corpo).expect(400);
       expect(prisma.catequizando.update).not.toHaveBeenCalled();
+      expect(prisma.catequizandoTurmaVinculo.create).not.toHaveBeenCalled();
+      expect(prisma.catequizandoTurmaVinculo.updateMany).not.toHaveBeenCalled();
       expect(prisma.matricula.update).not.toHaveBeenCalled();
       expect(prisma.matriculaDecisao.create).not.toHaveBeenCalled();
     });

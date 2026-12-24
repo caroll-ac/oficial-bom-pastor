@@ -1,12 +1,14 @@
 import { BadRequestException, ConflictException, ForbiddenException, NotFoundException } from '@nestjs/common';
 import { USER_ROLES } from '../../common/constants/user-roles';
 import { CatequizandosService } from './alunos.service';
+import { VinculoTurmaService } from '../vinculos-turma/vinculo-turma.service';
 
 // Desvincular = zerar Catequizando.turmaId + registrar em MatriculaDecisao, na mesma transação.
 // A reversão real em caso de falha é do banco (transação Serializable); aqui verificamos o desenho e que nada mais é tocado.
 describe('CatequizandosService.desvincularTurma', () => {
   const prisma = {
     catequizando: { findUnique: jest.fn(), findFirst: jest.fn(), updateMany: jest.fn(), update: jest.fn(), delete: jest.fn() },
+    catequizandoTurmaVinculo: { findFirst: jest.fn(), updateMany: jest.fn(), create: jest.fn() },
     matriculaDecisao: { create: jest.fn() },
     matricula: { update: jest.fn(), delete: jest.fn() },
     documento: { updateMany: jest.fn(), deleteMany: jest.fn() },
@@ -14,7 +16,7 @@ describe('CatequizandosService.desvincularTurma', () => {
     encontroCatequetico: { updateMany: jest.fn(), deleteMany: jest.fn() },
     $transaction: jest.fn(),
   };
-  const service = new CatequizandosService(prisma as never, {} as never);
+  const service = new CatequizandosService(prisma as never, {} as never, new VinculoTurmaService());
   const vinculado = { id: 5n, turmaId: 3n, matriculaId: 40n, turma: { id: 3n, nome: 'Turma A' } };
   const dto = { justificativa: '  Família mudou de cidade  ' };
   const lido = {
@@ -27,6 +29,8 @@ describe('CatequizandosService.desvincularTurma', () => {
     prisma.$transaction.mockImplementation(async (fn: (tx: typeof prisma) => Promise<unknown>) => fn(prisma));
     prisma.catequizando.findUnique.mockResolvedValue(vinculado);
     prisma.catequizando.updateMany.mockResolvedValue({ count: 1 });
+    prisma.catequizandoTurmaVinculo.findFirst.mockResolvedValue({ id: 100n, turmaId: 3n, inicioEm: null });
+    prisma.catequizandoTurmaVinculo.updateMany.mockResolvedValue({ count: 1 });
     prisma.matriculaDecisao.create.mockResolvedValue({ id: 1n });
     prisma.catequizando.findFirst.mockResolvedValue(lido);
   });
@@ -42,6 +46,12 @@ describe('CatequizandosService.desvincularTurma', () => {
   it.each([USER_ROLES.ADMINISTRADOR, USER_ROLES.COORDENADOR])('%s desvincula: só turmaId muda e a ação é registrada', async (perfil) => {
     const r = await service.desvincularTurma('5', dto, '77', perfil);
     expect(prisma.catequizando.updateMany).toHaveBeenCalledWith({ where: { id: 5n, turmaId: 3n }, data: { turmaId: null } });
+    // o histórico é encerrado como DESVINCULO, com a justificativa (aparada) e o usuário responsável
+    expect(prisma.catequizandoTurmaVinculo.updateMany).toHaveBeenCalledWith({
+      where: { id: 100n, fimEm: null },
+      data: expect.objectContaining({ encerramento: 'DESVINCULO', motivo: 'Família mudou de cidade', usuarioFimId: 77n }),
+    });
+    expect(prisma.catequizandoTurmaVinculo.create).not.toHaveBeenCalled();
     expect(prisma.matriculaDecisao.create).toHaveBeenCalledWith({
       data: {
         matriculaId: 40n,

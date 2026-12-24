@@ -11,8 +11,9 @@ import { PrismaService } from '../../common/prisma/prisma.service';
 import { CreateCatequizandoDto, UpdateCatequizandoDto } from './dto/aluno.dto';
 import { UpdateCatequizandoDocumentoDto } from './dto/aluno-documento.dto';
 import { DesvincularTurmaDto } from './dto/desvincular-turma.dto';
-import { USER_ROLES, UserRole } from '../../common/constants/user-roles';
+import { USER_ROLES, UserRole, papelParaOperacao } from '../../common/constants/user-roles';
 import { DocumentoService } from '../documento/documento.service';
+import { VinculoTurmaService } from '../vinculos-turma/vinculo-turma.service';
 
 export interface FiltrosCatequizandos {
   busca?: string;
@@ -25,16 +26,34 @@ export class CatequizandosService {
   constructor(
     private prisma: PrismaService,
     private documentos: DocumentoService,
+    private vinculos: VinculoTurmaService,
   ) {}
 
-  private escopo(userId: string | undefined, role: UserRole | undefined): Prisma.CatequizandoWhereInput | null {
-    if (role === USER_ROLES.RESPONSAVEL) {
-      return { responsavel: { usuarioId: parseId(userId) } };
+  /**
+   * Escopo de leitura. Perfis com alcance total (equipe) não são restringidos. Quem é só Responsável e/ou Catequista
+   * enxerga a SOMA dos escopos que realmente possui (os próprios filhos e os catequizandos das suas turmas),
+   * em vez de perder um deles por causa de uma hierarquia de perfis.
+   */
+  private escopo(
+    userId: string | undefined,
+    role: UserRole | undefined,
+    perfis?: readonly UserRole[],
+  ): Prisma.CatequizandoWhereInput | null {
+    if (!role) return { id: -1n };
+    if (this.equipe.includes(role)) return null;
+    const papeis = new Set<UserRole>([role, ...(perfis ?? [])]);
+    const escopos: Prisma.CatequizandoWhereInput[] = [];
+    if (papeis.has(USER_ROLES.RESPONSAVEL)) escopos.push({ responsavel: { usuarioId: parseId(userId) } });
+    if (papeis.has(USER_ROLES.CATEQUISTA)) {
+      escopos.push({ turma: { catequistas: { some: { catequista: { usuarioId: parseId(userId) } } } } });
     }
-    if (role === USER_ROLES.CATEQUISTA) {
-      return { turma: { catequistas: { some: { catequista: { usuarioId: parseId(userId) } } } } };
-    }
-    return role ? null : { id: -1n };
+    if (escopos.length === 0) return null;
+    return escopos.length === 1 ? escopos[0] : { OR: escopos };
+  }
+
+  /** Cadastro e edição: vale o papel de maior alcance desta operação (equipe, depois Responsável); Catequista nunca edita. */
+  private papelCadastro(role: UserRole | undefined, perfis?: readonly UserRole[]): UserRole | undefined {
+    return papelParaOperacao(perfis, [...this.equipe, USER_ROLES.RESPONSAVEL], role);
   }
 
   private readonly incluir = {
@@ -81,9 +100,10 @@ export class CatequizandosService {
     offset: number = 0,
     semTurma?: boolean,
     filtrosExtras: FiltrosCatequizandos = {},
+    perfis?: readonly UserRole[],
   ) {
     const filtros: Prisma.CatequizandoWhereInput[] = [];
-    const escopo = this.escopo(userId, userRole);
+    const escopo = this.escopo(userId, userRole, perfis);
     if (escopo) filtros.push(escopo);
 
     if (semTurma) filtros.push({ turmaId: null });
@@ -122,9 +142,9 @@ export class CatequizandosService {
     return { total, catequizandos: catequizandos.map((c) => this.formatar(c)) };
   }
 
-  async findOne(id: string, userId?: string, userRole?: UserRole) {
+  async findOne(id: string, userId?: string, userRole?: UserRole, perfis?: readonly UserRole[]) {
     const catId = parseId(id, 'Identificador do catequizando inválido.');
-    const escopo = this.escopo(userId, userRole);
+    const escopo = this.escopo(userId, userRole, perfis);
 
     const catequizando = await this.prisma.catequizando.findFirst({
       where: { id: catId, ...(escopo ?? {}) },
@@ -159,7 +179,8 @@ export class CatequizandosService {
     return data;
   }
 
-  async create(dto: CreateCatequizandoDto, userId?: string, userRole?: UserRole) {
+  async create(dto: CreateCatequizandoDto, userId?: string, papelRequisicao?: UserRole, perfis?: readonly UserRole[]) {
+    const userRole = this.papelCadastro(papelRequisicao, perfis);
     const ehResponsavel = userRole === USER_ROLES.RESPONSAVEL;
     if (!ehResponsavel && !(userRole && this.equipe.includes(userRole))) {
       throw new ForbiddenException('Sem permissão para cadastrar catequizandos');
@@ -194,25 +215,43 @@ export class CatequizandosService {
       if (turma.ativa === false) throw new BadRequestException('A turma informada está inativa');
     }
 
-    const criado = await this.prisma.catequizando.create({
-      data: {
-        nome: dto.nome,
-        dataNascimento: this.parseData(dto.dataNascimento, 'Data de nascimento'),
-        sexo: dto.sexo,
-        endereco: dto.endereco,
-        telefoneEmergencia: dto.telefoneEmergencia,
-        situacao: dto.situacao,
-        dataIngresso: dto.dataIngresso ? this.parseData(dto.dataIngresso, 'Data de ingresso') : undefined,
-        responsavelId,
-        turmaId,
-      },
-      select: { id: true },
-    });
+    // A turma inicial nasce junto com o vínculo histórico, na mesma transação (nunca turmaId sem histórico).
+    if (turmaId !== undefined && !userId) throw new ForbiddenException('Usuário não identificado');
+    const dados = {
+      nome: dto.nome,
+      dataNascimento: this.parseData(dto.dataNascimento, 'Data de nascimento'),
+      sexo: dto.sexo,
+      endereco: dto.endereco,
+      telefoneEmergencia: dto.telefoneEmergencia,
+      situacao: dto.situacao,
+      dataIngresso: dto.dataIngresso ? this.parseData(dto.dataIngresso, 'Data de ingresso') : undefined,
+      responsavelId,
+    };
+    const criado =
+      turmaId === undefined
+        ? await this.prisma.catequizando.create({ data: dados, select: { id: true } })
+        : await this.prisma.$transaction(async (tx) => {
+            const novo = await tx.catequizando.create({ data: dados, select: { id: true } });
+            await this.vinculos.abrir(tx, {
+              catequizandoId: novo.id,
+              turmaId,
+              origem: 'ATRIBUICAO',
+              usuarioId: parseId(userId as string),
+            });
+            return novo;
+          });
 
-    return this.findOne(criado.id.toString(), userId, userRole);
+    return this.findOne(criado.id.toString(), userId, userRole, perfis);
   }
 
-  async update(id: string, dto: UpdateCatequizandoDto, userId?: string, userRole?: UserRole) {
+  async update(
+    id: string,
+    dto: UpdateCatequizandoDto,
+    userId?: string,
+    papelRequisicao?: UserRole,
+    perfis?: readonly UserRole[],
+  ) {
+    const userRole = this.papelCadastro(papelRequisicao, perfis);
     const catId = parseId(id, 'Identificador do catequizando inválido.');
     // Catequista não edita cadastro; responsável só os próprios filhos (por usuarioId); equipe, qualquer um.
     if (userRole !== USER_ROLES.RESPONSAVEL && !(userRole && this.equipe.includes(userRole))) {
@@ -293,7 +332,24 @@ export class CatequizandosService {
 
     // As presenças já registradas continuam ligadas aos encontros da turma anterior: nada é apagado ou reescrito.
     if (catequizando.turmaId !== destinoId) {
-      await this.prisma.catequizando.update({ where: { id: catId }, data: { turmaId: destinoId } });
+      if (!userId) throw new ForbiddenException('Usuário não identificado');
+      const usuarioId = parseId(userId);
+      await this.prisma.$transaction(async (tx) => {
+        // Relê dentro da transação: a decisão de abrir ou remanejar vale para o estado atual, não para o lido antes.
+        const atual = await tx.catequizando.findUnique({ where: { id: catId }, select: { turmaId: true } });
+        if (!atual) throw new NotFoundException('Catequizando não encontrado');
+        if (atual.turmaId === destinoId) return;
+        if (atual.turmaId === null) {
+          await this.vinculos.abrir(tx, { catequizandoId: catId, turmaId: destinoId, origem: 'ATRIBUICAO', usuarioId });
+        } else {
+          await this.vinculos.remanejar(tx, {
+            catequizandoId: catId,
+            turmaDestinoId: destinoId,
+            origem: 'REMANEJAMENTO',
+            usuarioId,
+          });
+        }
+      });
     }
 
     return this.findOne(id, userId, userRole);
@@ -362,14 +418,14 @@ export class CatequizandosService {
           // Sem matrícula não há onde registrar a auditoria; não desvinculamos sem registro.
           throw new BadRequestException('Catequizando sem matrícula: não é possível registrar a desvinculação.');
         }
-        // Só altera se o vínculo ainda for o lido acima (evita corrida com um remanejamento simultâneo).
-        const alterados = await tx.catequizando.updateMany({
-          where: { id: catId, turmaId: catequizando.turmaId },
-          data: { turmaId: null },
+        // Encerra o vínculo histórico e zera a turma atual juntos; só vale se a turma ainda for a lida acima
+        // (evita corrida com um remanejamento simultâneo).
+        await this.vinculos.encerrar(tx, {
+          catequizandoId: catId,
+          encerramento: 'DESVINCULO',
+          motivo: justificativa,
+          usuarioId,
         });
-        if (alterados.count !== 1) {
-          throw new ConflictException('A turma do catequizando foi alterada. Atualize e tente novamente.');
-        }
         await tx.matriculaDecisao.create({
           data: {
             matriculaId: catequizando.matriculaId,
@@ -397,7 +453,14 @@ export class CatequizandosService {
       select: {
         matriculaId: true,
         _count: {
-          select: { frequencias: true, reposicoes: true, participacoes: true, sacramentos: true, renovacoes: true },
+          select: {
+            frequencias: true,
+            reposicoes: true,
+            participacoes: true,
+            sacramentos: true,
+            renovacoes: true,
+            vinculosTurma: true,
+          },
         },
       },
     });
@@ -406,7 +469,7 @@ export class CatequizandosService {
     const temHistorico = catequizando.matriculaId !== null || Object.values(catequizando._count).some((n) => n > 0);
     if (temHistorico) {
       throw new ConflictException(
-        'Catequizando possui histórico (matrícula, frequência, reposição, evento, sacramento ou renovação) e não pode ser excluído. Altere a situação para inativo.',
+        'Catequizando possui histórico (matrícula, turma, frequência, reposição, evento, sacramento ou renovação) e não pode ser excluído. Altere a situação para inativo.',
       );
     }
 

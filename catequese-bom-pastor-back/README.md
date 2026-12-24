@@ -1,6 +1,6 @@
 # Catequese Bom Pastor - Backend API
 
-Backend em NestJS para plataforma de gestão catequética.
+Backend em NestJS para a plataforma de gestão catequética. Visão geral do projeto em `../README.md`; arquitetura e regras em `../docs/ARQUITETURA.md`; operação (migrations, seeds, testes) em `../docs/OPERACAO.md`.
 
 ## 📋 Requisitos
 
@@ -134,8 +134,8 @@ A API usa `Usuario`, `UsuarioPerfil` e `Perfil` para autenticação e autorizaç
 - `/api/area-catequista/turmas`, `/eventos`, `/encontros` e `/materiais` exigem perfil `CATEQUISTA`. Consultas de turmas, catequizandos e encontros são restritas aos vínculos atuais. Eventos gerais também são visíveis, mas somente eventos da própria turma podem ser criados ou editados.
 - `POST /api/area-catequista/encontros` exige turma vinculada e conteúdo liberado individualmente; `PUT /api/area-catequista/encontros/:id/frequencia` grava `PRESENTE` ou `AUSENTE` para catequizandos atualmente na turma. Alterações são transacionais. Os registros antigos salvos apenas no navegador não são importados.
 - `GET /api/area-catequista/materiais/:id/arquivo` valida a liberação individual antes de gerar link temporário para a chave S3 privada. O administrador cadastra conteúdos e liberações em `/admin/conteudos`; também pode enviar arquivos PDF, JPG, PNG ou WEBP de até 5 MB. O campo `MaterialApoio.arquivo` é tratado como chave no bucket privado.
-- `GET/POST /api/administracao/conteudos`, `GET /api/administracao/conteudos/catequistas`, `POST /api/administracao/conteudos/:id/liberacoes` e `POST /api/administracao/conteudos/:id/materiais` são exclusivos de administradores. O envio de material usa multipart com `titulo`, `categoria` opcional e `arquivo`.
-- Em `/admin/vinculos-turmas`, o administrador cadastra turmas, vincula catequistas existentes e aloca catequizandos sem turma. Transferências são bloqueadas: o schema não mantém histórico de vínculos. Os módulos antigos de administração de turmas continuam desativados; é necessário que usuários e cadastros de catequistas já existam.
+- `GET/POST /api/administracao/conteudos`, `GET /api/administracao/conteudos/catequistas`, `POST /api/administracao/conteudos/:id/liberacoes` e `POST /api/administracao/conteudos/:id/materiais` são restritos a Administrador e Coordenador. O envio de material usa multipart com `titulo`, `categoria` opcional e `arquivo`.
+- Em `/admin/vinculos-turmas`, o administrador cadastra turmas, vincula catequistas existentes e aloca catequizandos sem turma. Atribuição, remanejamento e desvinculação de catequizandos são feitos pela coordenação (ver "Coordenação" abaixo). O schema ainda não mantém histórico de vínculos por data; o modelo aprovado está descrito em `../docs/ARQUITETURA.md`. Os módulos antigos de administração de turmas continuam desativados; é necessário que usuários e cadastros de catequistas já existam.
 - A administração de turmas usa `GET/POST /api/administracao/turmas`, `GET /api/administracao/turmas/etapas`, `GET /api/administracao/turmas/catequizandos-disponiveis`, `POST /api/administracao/turmas/:id/catequistas` e `POST /api/administracao/turmas/:id/catequizandos`, exclusivos de administradores. Não há reconstrução de histórico, exclusão ou revogação de conteúdo nesta V1.
 
 ### Central administrativa
@@ -145,6 +145,19 @@ A API usa `Usuario`, `UsuarioPerfil` e `Perfil` para autenticação e autorizaç
 - O convite usa o fluxo de primeiro acesso existente. Se o SMTP falhar, a conta permanece e a interface informa a falha; o convite pode ser reenviado. Alterar acessos preserva o perfil de responsável. A conta deve manter ao menos um perfil; o administrador não pode se desativar nem remover seu próprio perfil administrativo, e deve permanecer ao menos um administrador ativo.
 - Cada requisição autenticada consulta o estado e os perfis atuais no banco antes de autorizar o acesso. A interface pode precisar de novo login para refletir perfis recém-concedidos. Tokens são stateless: desativar e depois reativar uma conta não revoga definitivamente tokens anteriores ainda válidos.
 - As telas demonstrativas administrativas foram retiradas da navegação e suas URLs redirecionam à central ou a alternativas disponíveis. Relatórios financeiros e histórico de vínculos não foram reconstruídos a partir de dados simulados.
+
+### Coordenação
+
+Rotas disponíveis ao Coordenador e ao Administrador, salvo indicação em contrário. A matriz completa de permissões está em `../docs/ARQUITETURA.md`.
+
+- `GET /api/catequizandos` aceita `turmaId`, `semTurma`, `busca`, `etapaId`, `situacao`, `limit` e `offset`; `GET /api/catequizandos/:id` retorna o cadastro com turma, etapa e situação da matrícula.
+- `PUT /api/catequizandos/:id/turma` atribui ou remaneja (`{ "turmaId": "..." }`; a turma deve ser ativa e da mesma etapa). `turmaId` nulo retorna 400.
+- `POST /api/catequizandos/:id/desvincular-turma` com `{ "justificativa": "..." }` (5 a 500 caracteres) remove somente o vínculo com a turma, em transação, e registra turma anterior, justificativa, usuário e data em `MatriculaDecisao` (`DESVINCULO_TURMA`). Retorna 409 se o catequizando já estiver sem turma e 400 se não tiver matrícula.
+- `PATCH /api/matriculas/:id/etapa` corrige a etapa pela matrícula e, quando houver turma, troca a turma na mesma transação.
+- `GET/POST/PUT /api/administracao/eventos` gerenciam eventos: o Coordenador só cria e edita eventos de turma; eventos gerais (sem turma) são exclusivos do Administrador. Não há exclusão.
+- `GET /api/frequencia/acompanhamento` alimenta os alertas do dashboard (chamadas pendentes e parciais, catequizandos abaixo do limite).
+- `GET /api/configuracoes/frequencia` consulta o limite de presença (padrão 75%) e o mínimo de registros (padrão 3); `PUT` é exclusivo do Administrador.
+- Exclusões de turma e de catequizando, gestão de usuários e de catequistas, e o período de rematrícula são exclusivos do Administrador.
 
 ### Login
 
@@ -325,8 +338,9 @@ npm run prisma:deploy
 # Prisma Studio (GUI)
 npm run prisma:studio
 
-# Seed de dados
+# Seed de desenvolvimento (banco isolado) e de homologação (ver ../docs/OPERACAO.md)
 npm run prisma:seed
+npm run prisma:seed:homologacao
 
 # Build
 npm run build
@@ -374,7 +388,6 @@ As aprovações de pré-matrícula e inscrição de catequista enviam um link pa
 
 Os links expiram em 24 horas e só podem ser usados uma vez. A senha deve ter ao menos 12 caracteres, com letras maiúsculas e minúsculas, número e símbolo.
 - `S3_*`: Configurações de upload S3/R2
-- `RESEND_API_KEY`: API key para envio de emails
 - `STRIPE_API_KEY`: API key do Stripe (pagamentos)
 
 ## 📖 Estrutura de Pastas

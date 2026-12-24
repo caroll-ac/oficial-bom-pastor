@@ -38,6 +38,7 @@ export class CatequizandosController {
     @Query('situacao') situacao?: string,
     @GetUser('id') userId?: string,
     @GetUser('role') role?: UserRole,
+    @GetUser('perfis') perfis?: UserRole[],
   ) {
     return this.catequizandosService.findAll(
       turmaId,
@@ -48,19 +49,30 @@ export class CatequizandosController {
       offset ? parseInt(offset) : 0,
       semTurma === 'true',
       { busca, etapaId, situacao },
+      perfis,
     );
   }
 
   @Post()
   @ApiOperation({ summary: 'Criar catequizando' })
-  create(@Body() dto: CreateCatequizandoDto, @GetUser('id') userId: string, @GetUser('role') role: UserRole) {
-    return this.catequizandosService.create(dto, userId, role);
+  create(
+    @Body() dto: CreateCatequizandoDto,
+    @GetUser('id') userId: string,
+    @GetUser('role') role: UserRole,
+    @GetUser('perfis') perfis?: UserRole[],
+  ) {
+    return this.catequizandosService.create(dto, userId, role, perfis);
   }
 
   @Get(':id')
   @ApiOperation({ summary: 'Buscar catequizando por ID' })
-  findOne(@Param('id') id: string, @GetUser('id') userId: string, @GetUser('role') role: UserRole) {
-    return this.catequizandosService.findOne(id, userId, role);
+  findOne(
+    @Param('id') id: string,
+    @GetUser('id') userId: string,
+    @GetUser('role') role: UserRole,
+    @GetUser('perfis') perfis?: UserRole[],
+  ) {
+    return this.catequizandosService.findOne(id, userId, role, perfis);
   }
 
   @Patch(':id')
@@ -70,8 +82,9 @@ export class CatequizandosController {
     @Body() dto: UpdateCatequizandoDto,
     @GetUser('id') userId: string,
     @GetUser('role') role: UserRole,
+    @GetUser('perfis') perfis?: UserRole[],
   ) {
-    return this.catequizandosService.update(id, dto, userId, role);
+    return this.catequizandosService.update(id, dto, userId, role, perfis);
   }
 
   @Put(':id/turma')

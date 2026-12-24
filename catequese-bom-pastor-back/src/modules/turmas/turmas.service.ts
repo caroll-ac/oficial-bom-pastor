@@ -1,13 +1,31 @@
 import { Injectable, NotFoundException, ForbiddenException, BadRequestException } from '@nestjs/common';
 import { PrismaService } from '../../common/prisma/prisma.service';
 import { CreateTurmaDto, UpdateTurmaDto } from './dto/turma.dto';
-import { USER_ROLES, UserRole } from '../../common/constants/user-roles';
+import { USER_ROLES, UserRole, papelParaOperacao } from '../../common/constants/user-roles';
 
 @Injectable()
 export class TurmasService {
   constructor(private prisma: PrismaService) {}
 
-  async findAll(limit: number = 20, offset: number = 0, userRole: UserRole, userId: string) {
+  /** Leitura de turmas: só Administrador, Coordenador (todas) e Catequista (as suas) enxergam; vale o papel de maior alcance DESTA operação. */
+  private papelLeitura(papelRequisicao: UserRole, perfis?: readonly UserRole[]): UserRole {
+    return (
+      papelParaOperacao(
+        perfis,
+        [USER_ROLES.ADMINISTRADOR, USER_ROLES.COORDENADOR, USER_ROLES.CATEQUISTA],
+        papelRequisicao,
+      ) ?? papelRequisicao
+    );
+  }
+
+  async findAll(
+    limit: number = 20,
+    offset: number = 0,
+    papelRequisicao: UserRole,
+    userId: string,
+    perfis?: readonly UserRole[],
+  ) {
+    const userRole = this.papelLeitura(papelRequisicao, perfis);
     // Secretaria e Responsável não têm acesso
     if (userRole === USER_ROLES.SECRETARIA || userRole === USER_ROLES.RESPONSAVEL) {
       throw new ForbiddenException('Sem permissão para listar turmas');
@@ -65,7 +83,8 @@ export class TurmasService {
     return { total, turmas };
   }
 
-  async findOne(id: string, userRole: UserRole, userId: string) {
+  async findOne(id: string, papelRequisicao: UserRole, userId: string, perfis?: readonly UserRole[]) {
+    const userRole = this.papelLeitura(papelRequisicao, perfis);
     // Secretaria e Responsável não têm acesso
     if (userRole === USER_ROLES.SECRETARIA || userRole === USER_ROLES.RESPONSAVEL) {
       throw new ForbiddenException('Sem permissão para visualizar turma');
@@ -201,7 +220,8 @@ export class TurmasService {
     return { message: 'Turma inativada com sucesso', turma: inativada };
   }
 
-  async getCatequizandos(id: string, userRole: UserRole, userId: string) {
+  async getCatequizandos(id: string, papelRequisicao: UserRole, userId: string, perfis?: readonly UserRole[]) {
+    const userRole = this.papelLeitura(papelRequisicao, perfis);
     // Secretaria e Responsável não têm acesso
     if (userRole === USER_ROLES.SECRETARIA || userRole === USER_ROLES.RESPONSAVEL) {
       throw new ForbiddenException('Sem permissão para listar catequizandos');

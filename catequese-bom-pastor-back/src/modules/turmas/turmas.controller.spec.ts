@@ -50,7 +50,7 @@ describe('TurmasController', () => {
 
       await controller.findAll('1', USER_ROLES.ADMINISTRADOR, '20', '0');
 
-      expect(service.findAll).toHaveBeenCalledWith(20, 0, USER_ROLES.ADMINISTRADOR, '1');
+      expect(service.findAll).toHaveBeenCalledWith(20, 0, USER_ROLES.ADMINISTRADOR, '1', undefined);
     });
 
     it('should use default limit and offset', async () => {
@@ -58,7 +58,7 @@ describe('TurmasController', () => {
 
       await controller.findAll('1', USER_ROLES.COORDENADOR, undefined, undefined);
 
-      expect(service.findAll).toHaveBeenCalledWith(20, 0, USER_ROLES.COORDENADOR, '1');
+      expect(service.findAll).toHaveBeenCalledWith(20, 0, USER_ROLES.COORDENADOR, '1', undefined);
     });
 
     it('should parse limit and offset as integers', async () => {
@@ -66,7 +66,7 @@ describe('TurmasController', () => {
 
       await controller.findAll('1', USER_ROLES.ADMINISTRADOR, '50', '100');
 
-      expect(service.findAll).toHaveBeenCalledWith(50, 100, USER_ROLES.ADMINISTRADOR, '1');
+      expect(service.findAll).toHaveBeenCalledWith(50, 100, USER_ROLES.ADMINISTRADOR, '1', undefined);
     });
   });
 
@@ -76,7 +76,7 @@ describe('TurmasController', () => {
 
       await controller.findOne('1', '10', USER_ROLES.CATEQUISTA);
 
-      expect(service.findOne).toHaveBeenCalledWith('1', USER_ROLES.CATEQUISTA, '10');
+      expect(service.findOne).toHaveBeenCalledWith('1', USER_ROLES.CATEQUISTA, '10', undefined);
     });
 
     it('should return turma from service', async () => {
@@ -179,7 +179,7 @@ describe('TurmasController', () => {
 
       await controller.getCatequizandos('1', '10', USER_ROLES.CATEQUISTA);
 
-      expect(service.getCatequizandos).toHaveBeenCalledWith('1', USER_ROLES.CATEQUISTA, '10');
+      expect(service.getCatequizandos).toHaveBeenCalledWith('1', USER_ROLES.CATEQUISTA, '10', undefined);
     });
 
     it('should return catequizandos list', async () => {

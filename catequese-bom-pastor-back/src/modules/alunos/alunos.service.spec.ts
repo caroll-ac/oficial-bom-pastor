@@ -1,6 +1,7 @@
 import { BadRequestException, ForbiddenException, NotFoundException } from '@nestjs/common';
 import { USER_ROLES } from '../../common/constants/user-roles';
 import { CatequizandosService } from './alunos.service';
+import { VinculoTurmaService } from '../vinculos-turma/vinculo-turma.service';
 
 describe('CatequizandosService – turma e escopo por perfil', () => {
   const prisma = {
@@ -9,12 +10,15 @@ describe('CatequizandosService – turma e escopo por perfil', () => {
       findFirst: jest.fn(),
       findUnique: jest.fn(),
       update: jest.fn(),
+      updateMany: jest.fn(),
       count: jest.fn(),
     },
+    catequizandoTurmaVinculo: { findFirst: jest.fn(), updateMany: jest.fn(), create: jest.fn() },
     turma: { findUnique: jest.fn() },
     frequencia: { deleteMany: jest.fn(), updateMany: jest.fn() },
+    $transaction: jest.fn(),
   };
-  const service = new CatequizandosService(prisma as any, {} as any);
+  const service = new CatequizandosService(prisma as any, {} as any, new VinculoTurmaService());
   const filho = (extra = {}) => ({
     id: 5n,
     nome: 'Filho',
@@ -25,7 +29,14 @@ describe('CatequizandosService – turma e escopo por perfil', () => {
     ...extra,
   });
 
-  beforeEach(() => jest.resetAllMocks());
+  beforeEach(() => {
+    jest.resetAllMocks();
+    prisma.$transaction.mockImplementation(async (fn: (tx: typeof prisma) => Promise<unknown>) => fn(prisma));
+    prisma.catequizando.updateMany.mockResolvedValue({ count: 1 });
+    prisma.catequizandoTurmaVinculo.findFirst.mockResolvedValue({ id: 100n, turmaId: 1n, inicioEm: null });
+    prisma.catequizandoTurmaVinculo.updateMany.mockResolvedValue({ count: 1 });
+    prisma.catequizandoTurmaVinculo.create.mockResolvedValue({ id: 101n });
+  });
 
   describe('updateTurma (atribuir/transferir)', () => {
     const atual = (extra = {}) => ({ id: 5n, turmaId: 1n, turma: { etapaId: 1n }, matricula: null, ...extra });
@@ -46,7 +57,17 @@ describe('CatequizandosService – turma e escopo por perfil', () => {
 
       await service.updateTurma('5', '2', '1', role);
 
-      expect(prisma.catequizando.update).toHaveBeenCalledWith({ where: { id: 5n }, data: { turmaId: 2n } });
+      // remanejamento: encerra o vínculo aberto, abre o novo e troca a turma atual, no mesmo instante
+      expect(prisma.catequizando.update).not.toHaveBeenCalled();
+      expect(prisma.catequizandoTurmaVinculo.updateMany).toHaveBeenCalledWith({
+        where: { id: 100n, fimEm: null },
+        data: expect.objectContaining({ encerramento: 'REMANEJAMENTO', usuarioFimId: 1n }),
+      });
+      const fim = prisma.catequizandoTurmaVinculo.updateMany.mock.calls[0][0].data.fimEm as Date;
+      const novo = prisma.catequizandoTurmaVinculo.create.mock.calls[0][0].data;
+      expect(novo).toEqual(expect.objectContaining({ catequizandoId: 5n, turmaId: 2n, origem: 'REMANEJAMENTO', usuarioInicioId: 1n }));
+      expect(novo.inicioEm).toEqual(fim);
+      expect(prisma.catequizando.updateMany).toHaveBeenCalledWith({ where: { id: 5n, turmaId: 1n }, data: { turmaId: 2n } });
     });
 
     it('não toca nas frequências históricas ao transferir', async () => {
@@ -64,8 +85,13 @@ describe('CatequizandosService – turma e escopo por perfil', () => {
       );
       prisma.turma.findUnique.mockResolvedValue({ id: 2n, ativa: true, etapaId: 1n });
       prisma.catequizando.findFirst.mockResolvedValue(filho());
+      prisma.catequizandoTurmaVinculo.findFirst.mockResolvedValue(null);
       await service.updateTurma('5', '2', '1', USER_ROLES.COORDENADOR);
-      expect(prisma.catequizando.update).toHaveBeenCalled();
+      expect(prisma.catequizando.updateMany).toHaveBeenCalledWith({ where: { id: 5n, turmaId: null }, data: { turmaId: 2n } });
+      expect(prisma.catequizandoTurmaVinculo.create.mock.calls[0][0].data).toEqual(
+        expect.objectContaining({ catequizandoId: 5n, turmaId: 2n, origem: 'ATRIBUICAO', usuarioInicioId: 1n }),
+      );
+      expect(prisma.catequizandoTurmaVinculo.updateMany).not.toHaveBeenCalled();
     });
 
     it('recusa turma de outra etapa, turma inativa, turma inexistente e ids inválidos', async () => {
@@ -92,6 +118,8 @@ describe('CatequizandosService – turma e escopo por perfil', () => {
       prisma.catequizando.findFirst.mockResolvedValue(filho());
       await service.updateTurma('5', '1', '1', USER_ROLES.COORDENADOR);
       expect(prisma.catequizando.update).not.toHaveBeenCalled();
+      expect(prisma.$transaction).not.toHaveBeenCalled();
+      expect(prisma.catequizandoTurmaVinculo.create).not.toHaveBeenCalled();
 
       prisma.catequizando.findUnique.mockResolvedValue(null);
       await expect(service.updateTurma('5', '1', '1', USER_ROLES.COORDENADOR)).rejects.toThrow(NotFoundException);

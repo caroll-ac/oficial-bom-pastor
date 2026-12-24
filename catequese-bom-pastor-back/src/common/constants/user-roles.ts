@@ -22,6 +22,19 @@ const ROLE_PRECEDENCE: UserRole[] = [
   USER_ROLES.RESPONSAVEL,
 ];
 
+/**
+ * Para operações cujo resultado depende de um escopo específico: devolve o primeiro papel da lista `ordem`
+ * (a ordem é da própria operação, não uma hierarquia geral) que o usuário realmente possui. Sem nenhum deles,
+ * mantém o papel já resolvido pela requisição. Nunca devolve um papel que o usuário não tenha.
+ */
+export function papelParaOperacao(
+  perfis: readonly string[] | undefined,
+  ordem: readonly UserRole[],
+  padrao: UserRole | undefined,
+): UserRole | undefined {
+  return ordem.find((papel) => perfis?.includes(papel)) ?? padrao;
+}
+
 export function resolveEffectiveRole(userRoles: readonly string[], allowed: readonly UserRole[]): UserRole | undefined {
   return ROLE_PRECEDENCE.find((role) => allowed.includes(role) && userRoles.includes(role));
 }

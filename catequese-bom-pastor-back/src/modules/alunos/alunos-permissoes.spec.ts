@@ -56,7 +56,7 @@ describe('Permissões da área de catequizandos', () => {
         .set('Authorization', token(perfil))
         .expect(200);
       expect(service.findAll).toHaveBeenLastCalledWith(
-        undefined, undefined, '9', perfil, 10, 20, false, { busca: 'ana', etapaId: '2', situacao: 'APROVADA' },
+        undefined, undefined, '9', perfil, 10, 20, false, { busca: 'ana', etapaId: '2', situacao: 'APROVADA' }, [perfil],
       );
     }
   });

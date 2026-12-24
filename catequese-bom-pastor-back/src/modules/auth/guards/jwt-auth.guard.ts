@@ -3,6 +3,7 @@ import { Reflector } from '@nestjs/core';
 import { AuthGuard } from '@nestjs/passport';
 import { USER_ROLES } from '../../../common/constants/user-roles';
 import { IS_PUBLIC_KEY } from '../decorators/public.decorator';
+import { USUARIO_VERIFICADO_NO_BANCO } from '../../../common/guards/current-user.guard';
 
 @Injectable()
 export class JwtAuthGuard extends AuthGuard('jwt') {
@@ -37,6 +38,11 @@ export class JwtAuthGuard extends AuthGuard('jwt') {
         perfis: [USER_ROLES.ADMINISTRADOR],
       };
 
+      return true;
+    }
+
+    // Controllers que repetem @UseGuards(JwtAuthGuard) não podem trocar os perfis relidos do banco pelos do token.
+    if (request[USUARIO_VERIFICADO_NO_BANCO] === true && request.user?.id) {
       return true;
     }
 

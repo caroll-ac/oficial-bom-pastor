@@ -21,6 +21,8 @@ model Usuario {
   comunicados               Comunicado[]
   disponibilizacoesConteudo DisponibilizacaoConteudo[]
   decisoesMatricula         MatriculaDecisao[]
+  vinculosTurmaIniciados    CatequizandoTurmaVinculo[] @relation("VinculoTurmaUsuarioInicio")
+  vinculosTurmaEncerrados   CatequizandoTurmaVinculo[] @relation("VinculoTurmaUsuarioFim")
   mensagensRenovacao        RenovacaoMensagem[]
   configuracoesFrequencia   FrequenciaConfiguracao[]
   mensagensRecebidas        Mensagem[]                 @relation("MensagemDestinatario")
@@ -157,6 +159,7 @@ model Catequizando {
   participacoes      ParticipacaoEvento[]
   sacramentos        Sacramento[]
   renovacoes         Renovacao[]
+  vinculosTurma      CatequizandoTurmaVinculo[]
 
   @@index([responsavelId], map: "idx_catequizando_responsavel")
   @@index([turmaId], map: "idx_catequizando_turma")
@@ -193,6 +196,42 @@ model FrequenciaConfiguracao {
   atualizador      Usuario? @relation(fields: [atualizadoPor], references: [id], onDelete: SetNull, onUpdate: Cascade, map: "frequencia_configuracao_atualizado_por_fkey")
 
   @@map("frequencia_configuracao")
+}
+
+/// Histórico imutável dos vínculos entre catequizando e turma. `Catequizando.turmaId` continua sendo o vínculo
+/// atual e é mantido igual ao único vínculo aberto (`fimEm` nulo) por constraint trigger no PostgreSQL.
+/// Períodos semiabertos [inicioEm, fimEm). `inicioEm` nulo = entrada anterior ao histórico (origem LEGADO, data desconhecida).
+/// Índice único parcial (um vínculo aberto por catequizando), CHECKs e triggers existem só na migration SQL
+/// (20261224120000_catequizando_turma_vinculo): o Prisma não os modela.
+model CatequizandoTurmaVinculo {
+  id               BigInt       @id @default(autoincrement())
+  catequizandoId   BigInt       @map("catequizando_id")
+  turmaId          BigInt       @map("turma_id")
+  inicioEm         DateTime?    @map("inicio_em")
+  fimEm            DateTime?    @map("fim_em")
+  origem           String       @db.VarChar(20)
+  encerramento     String?      @db.VarChar(20)
+  motivo           String?
+  usuarioInicioId  BigInt?      @map("usuario_inicio_id")
+  usuarioFimId     BigInt?      @map("usuario_fim_id")
+  criadoEm         DateTime     @default(now()) @map("criado_em")
+  catequizando     Catequizando @relation(fields: [catequizandoId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "fk_vinculo_catequizando")
+  turma            Turma        @relation(fields: [turmaId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "fk_vinculo_turma")
+  usuarioInicio    Usuario?     @relation("VinculoTurmaUsuarioInicio", fields: [usuarioInicioId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "fk_vinculo_usuario_inicio")
+  usuarioFim       Usuario?     @relation("VinculoTurmaUsuarioFim", fields: [usuarioFimId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "fk_vinculo_usuario_fim")
+
+  @@index([turmaId, inicioEm, fimEm], map: "idx_vinculo_turma_periodo")
+  @@index([catequizandoId, inicioEm], map: "idx_vinculo_catequizando_inicio")
+  @@map("catequizando_turma_vinculo")
+}
+
+/// Marco T0 do histórico de vínculos: instante (UTC, relógio do PostgreSQL) em que a migration foi aplicada.
+/// Linha única, gravada pela migration e imutável (trigger). Encontros anteriores a T0 são sempre LEGADA.
+model HistoricoVinculosMarco {
+  id      Int      @id @default(1)
+  marcoEm DateTime @map("marco_em")
+
+  @@map("historico_vinculos_marco")
 }
 
 model RenovacaoConfiguracao {
@@ -241,6 +280,7 @@ model Turma {
   eventos       Evento[]
   etapa         EtapaCatequetica      @relation(fields: [etapaId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "fk_turma_etapa")
   catequistas   TurmaCatequista[]
+  vinculos      CatequizandoTurmaVinculo[]
 
   @@index([etapaId], map: "idx_turma_etapa")
   @@map("turma")

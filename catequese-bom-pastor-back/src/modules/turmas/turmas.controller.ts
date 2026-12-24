@@ -24,8 +24,15 @@ export class TurmasController {
     @GetUser('role') userRole: UserRole,
     @Query('limit') limit?: string,
     @Query('offset') offset?: string,
+    @GetUser('perfis') perfis?: UserRole[],
   ) {
-    return this.turmasService.findAll(limit ? parseInt(limit) : 20, offset ? parseInt(offset) : 0, userRole, userId);
+    return this.turmasService.findAll(
+      limit ? parseInt(limit) : 20,
+      offset ? parseInt(offset) : 0,
+      userRole,
+      userId,
+      perfis,
+    );
   }
 
   @Post()
@@ -37,8 +44,13 @@ export class TurmasController {
 
   @Get(':id')
   @ApiOperation({ summary: 'Buscar turma por ID (com validação de acesso)' })
-  findOne(@Param('id') id: string, @GetUser('id') userId: string, @GetUser('role') userRole: UserRole) {
-    return this.turmasService.findOne(id, userRole, userId);
+  findOne(
+    @Param('id') id: string,
+    @GetUser('id') userId: string,
+    @GetUser('role') userRole: UserRole,
+    @GetUser('perfis') perfis?: UserRole[],
+  ) {
+    return this.turmasService.findOne(id, userRole, userId, perfis);
   }
 
   @Patch(':id')
@@ -57,7 +69,12 @@ export class TurmasController {
 
   @Get(':id/catequizandos')
   @ApiOperation({ summary: 'Listar catequizandos da turma (com validação de acesso)' })
-  getCatequizandos(@Param('id') id: string, @GetUser('id') userId: string, @GetUser('role') userRole: UserRole) {
-    return this.turmasService.getCatequizandos(id, userRole, userId);
+  getCatequizandos(
+    @Param('id') id: string,
+    @GetUser('id') userId: string,
+    @GetUser('role') userRole: UserRole,
+    @GetUser('perfis') perfis?: UserRole[],
+  ) {
+    return this.turmasService.getCatequizandos(id, userRole, userId, perfis);
   }
 }

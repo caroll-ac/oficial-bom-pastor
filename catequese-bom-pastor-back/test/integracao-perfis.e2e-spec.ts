@@ -7,28 +7,20 @@ import { AppModule } from '../src/app.module';
 import { MailerService } from '../src/common/mailer/mailer.service';
 import { PrismaService } from '../src/common/prisma/prisma.service';
 import { S3StorageService } from '../src/common/storage/s3-storage.service';
+import { traduzirErroVinculo } from '../src/modules/vinculos-turma/vinculo-turma.errors';
+import { assertBancoE2E, assertConectadoAoBancoE2E } from './support/banco-e2e';
 
-// Integração de perfis, turmas, encontros e frequência contra o PostgreSQL ISOLADO de homologação.
-// Só roda com TEST_DATABASE_URL apontando para localhost:55433/catequese_homolog_test.
+// Integração de perfis, turmas, encontros e frequência contra o banco DESCARTÁVEL de e2e (separado da homologação manual).
+// Só roda com TEST_DATABASE_URL apontando exatamente para localhost:55433/catequese_e2e_temp.
+// Limpeza: o histórico de vínculos (catequizando_turma_vinculo) é imutável e protege catequizandos, turmas e usuários
+// que ele referencia; esses registros, identificados pelo sufixo único da execução, permanecem no banco de e2e.
+// Para zerar o ambiente, recrie o banco catequese_e2e_temp (DROP/CREATE DATABASE + prisma migrate deploy), nunca com DELETE.
 const databaseUrl = process.env.TEST_DATABASE_URL;
-const describeDatabase = databaseUrl ? describe : describe.skip;
+// TEST_DATABASE_URL é obrigatória: sem ela a suíte FALHA (não é ignorada) e nenhum banco é tocado.
 
-const ISOLATED_HOSTS = ['localhost', '127.0.0.1'];
-const ISOLATED_PORT = '55433';
-const ISOLATED_DATABASE = 'catequese_homolog_test';
 const JWT_SECRET = 'test-secret-for-isolated-e2e';
 
-function assertIsolatedDatabase(url: string) {
-  const parsed = new URL(url);
-  const database = parsed.pathname.replace(/^\//, '');
-  if (!ISOLATED_HOSTS.includes(parsed.hostname) || parsed.port !== ISOLATED_PORT || database !== ISOLATED_DATABASE) {
-    throw new Error(
-      `TEST_DATABASE_URL deve apontar para localhost:${ISOLATED_PORT}/${ISOLATED_DATABASE}. Teste e2e abortado sem tocar no banco.`,
-    );
-  }
-}
-
-describeDatabase('Perfis, turmas, encontros e frequência (PostgreSQL isolado)', () => {
+describe('Perfis, turmas, encontros e frequência (banco de e2e)', () => {
   let app: INestApplication;
   let prisma: PrismaService;
   const suffix = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
@@ -80,13 +72,16 @@ describeDatabase('Perfis, turmas, encontros e frequência (PostgreSQL isolado)',
     request(http()).delete(url).set('Authorization', bearer(tokens[key])).send(body);
 
   beforeAll(async () => {
-    assertIsolatedDatabase(databaseUrl as string);
-    process.env.DATABASE_URL = databaseUrl;
+    assertBancoE2E(databaseUrl);
+    process.env.DATABASE_URL = databaseUrl; // só a URL validada; o valor anterior de DATABASE_URL nunca é usado
     process.env.JWT_SECRET = JWT_SECRET;
     process.env.JWT_REFRESH_SECRET = 'test-refresh-secret-for-isolated-e2e';
     delete process.env.DISABLE_AUTH;
 
     const module = await Test.createTestingModule({ imports: [AppModule] })
+      // O Prisma recebe explicitamente a URL validada, sem depender do ambiente nem de .env.
+      .overrideProvider(PrismaService)
+      .useFactory({ factory: () => new PrismaService({ datasourceUrl: databaseUrl }) })
       .overrideProvider(S3StorageService)
       .useValue({})
       .overrideProvider(MailerService)
@@ -105,12 +100,7 @@ describeDatabase('Perfis, turmas, encontros e frequência (PostgreSQL isolado)',
     await app.init();
     prisma = app.get(PrismaService);
 
-    const [{ current_database: currentDatabase }] = await prisma.$queryRaw<{ current_database: string }[]>`
-      SELECT current_database()
-    `;
-    if (currentDatabase !== ISOLATED_DATABASE) {
-      throw new Error(`Conectado a "${currentDatabase}", não ao banco isolado. Teste e2e abortado.`);
-    }
+    await assertConectadoAoBancoE2E(prisma);
 
     const hash = await bcrypt.hash(password, 4);
     for (const nome of ['ADMINISTRADOR', 'COORDENADOR', 'CATEQUISTA', 'RESPONSAVEL']) {
@@ -158,17 +148,22 @@ describeDatabase('Perfis, turmas, encontros e frequência (PostgreSQL isolado)',
       ],
     });
 
-    const filho = async (nome: string, dono: string, turmaId: bigint | null) =>
-      (
-        await prisma.catequizando.create({
-          data: {
-            nome: `${nome} ${suffix}`,
-            dataNascimento: new Date('2016-01-01'),
-            responsavelId: responsavelId[dono],
-            turmaId,
-          },
+    // O cadastro com turma passa pelo endpoint real: o catequizando e o vínculo histórico nascem na mesma transação
+    // (escrever turmaId direto no banco é recusado pelos triggers do histórico).
+    tokens.coord = await login('coord');
+    const filho = async (nome: string, dono: string, turmaId: bigint | null) => {
+      const resposta = await request(http())
+        .post('/api/catequizandos')
+        .set('Authorization', bearer(tokens.coord))
+        .send({
+          nome: `${nome} ${suffix}`,
+          dataNascimento: '2016-01-01',
+          responsavelId: responsavelId[dono].toString(),
+          ...(turmaId !== null && { turmaId: turmaId.toString() }),
         })
-      ).id;
+        .expect(201);
+      return BigInt(resposta.body.id);
+    };
     c1 = await filho('Filho1', 'respA', turma1);
     c2 = await filho('Filho2', 'respB', turma1);
     c3 = await filho('Filho3', 'multi', turma1);
@@ -213,10 +208,45 @@ describeDatabase('Perfis, turmas, encontros e frequência (PostgreSQL isolado)',
         await prisma.conteudoCatequetico.deleteMany({
           where: { id: { in: [conteudo, conteudoNaoLiberado].filter(Boolean) } },
         });
-        await prisma.catequizando.deleteMany({ where: { id: { in: [c1, c2, c3, c4].filter(Boolean) } } });
-        await prisma.turma.deleteMany({ where: { id: { in: turmas } } });
-        await prisma.etapaCatequetica.deleteMany({ where: { id: { in: [etapa1, etapa2].filter(Boolean) } } });
-        await prisma.usuario.deleteMany({ where: { email: { in: emails } } });
+        // O histórico de vínculos é imutável (sem DELETE, chaves NoAction): nada que ele referencia é apagado, e nenhum
+        // trigger é desligado. Apaga-se somente o que este teste criou e que nenhum vínculo referencia; o restante
+        // fica no banco de e2e, identificado pelo sufixo único da execução (veja a estratégia no cabeçalho).
+        const cadastrados = [c1, c2, c3, c4].filter(Boolean);
+        const vinculos = await prisma.catequizandoTurmaVinculo.findMany({
+          where: { OR: [{ catequizandoId: { in: cadastrados } }, { turmaId: { in: turmas } }] },
+          select: { catequizandoId: true, turmaId: true, usuarioInicioId: true, usuarioFimId: true },
+        });
+        const comHistorico = new Set(vinculos.map((v) => v.catequizandoId));
+        const turmasComHistorico = new Set(vinculos.map((v) => v.turmaId));
+        const autores = new Set(
+          vinculos.flatMap((v) => [v.usuarioInicioId, v.usuarioFimId]).filter(Boolean) as bigint[],
+        );
+
+        await prisma.catequizando.deleteMany({
+          where: { id: { in: cadastrados.filter((id) => !comHistorico.has(id)) } },
+        });
+        await prisma.turma.deleteMany({ where: { id: { in: turmas.filter((id) => !turmasComHistorico.has(id)) } } });
+        for (const etapaId of [etapa1, etapa2].filter(Boolean)) {
+          if ((await prisma.turma.count({ where: { etapaId } })) === 0) {
+            await prisma.etapaCatequetica.deleteMany({ where: { id: etapaId } });
+          }
+        }
+        // Usuários que ainda são referenciados: autores dos vínculos, responsáveis dos catequizandos mantidos e
+        // catequistas das turmas mantidas.
+        const mantidos = await prisma.usuario.findMany({
+          where: {
+            email: { in: emails },
+            OR: [
+              { id: { in: [...autores] } },
+              { responsavel: { catequizandos: { some: {} } } },
+              { catequista: { turmas: { some: {} } } },
+            ],
+          },
+          select: { id: true },
+        });
+        await prisma.usuario.deleteMany({
+          where: { email: { in: emails }, id: { notIn: mantidos.map((u) => u.id) } },
+        });
       }
     } finally {
       if (app) await app.close();
@@ -508,6 +538,83 @@ describeDatabase('Perfis, turmas, encontros e frequência (PostgreSQL isolado)',
       const stats = await get('coord', `/api/frequencia/turma/${turma1}/estatisticas`).expect(200);
       expect(stats.body.encontrosCancelados).toBe(1);
       expect(stats.body.totalEncontros).toBe(1);
+    });
+  });
+
+  describe('histórico de vínculos entre catequizando e turma', () => {
+    const vinculosDe = (id: bigint) =>
+      prisma.catequizandoTurmaVinculo.findMany({ where: { catequizandoId: id }, orderBy: { id: 'asc' } });
+
+    it.each([
+      ['c1', () => c1],
+      ['c2', () => c2],
+      ['c3', () => c3],
+      ['c4', () => c4],
+    ])('%s: turma atual igual ao único vínculo aberto', async (_nome, obter) => {
+      const id = obter();
+      const vinculos = await vinculosDe(id);
+      const abertos = vinculos.filter((v) => v.fimEm === null);
+      const atual = (await prisma.catequizando.findUniqueOrThrow({ where: { id } })).turmaId;
+      expect(abertos).toHaveLength(1);
+      expect(abertos[0].turmaId).toBe(atual);
+      // períodos encadeados no mesmo instante: o fim de um é o início do seguinte
+      vinculos.slice(0, -1).forEach((v, i) => expect(v.fimEm?.getTime()).toBe(vinculos[i + 1].inicioEm?.getTime()));
+    });
+
+    it('cadastro com turma pelo endpoint registra a atribuição inicial com o usuário responsável', async () => {
+      const [primeiro] = await vinculosDe(c2);
+      expect(primeiro).toMatchObject({ turmaId: turma1, origem: 'ATRIBUICAO', usuarioInicioId: usuarioId.coord });
+      expect(primeiro.inicioEm).not.toBeNull();
+      expect(await vinculosDe(c4)).not.toHaveLength(0); // c4 nasceu sem turma e ganhou histórico nas atribuições
+    });
+
+    it('atribuição e remanejamentos de c4 e c1 ficaram registrados com origem e encerramento', async () => {
+      const v4 = await vinculosDe(c4);
+      expect(v4.map((v) => v.origem)).toEqual(['ATRIBUICAO', 'REMANEJAMENTO']);
+      expect(v4[0]).toMatchObject({ encerramento: 'REMANEJAMENTO', usuarioFimId: usuarioId.admin });
+      const v1 = await vinculosDe(c1);
+      expect(v1.map((v) => v.turmaId)).toEqual([turma1, turma1b, turma1]);
+      expect(v1.slice(0, 2).every((v) => v.encerramento === 'REMANEJAMENTO')).toBe(true);
+    });
+
+    it('a frequência histórica de c1 continua ligada ao encontro da turma de origem', async () => {
+      const f = await prisma.frequencia.findFirstOrThrow({ where: { catequizandoId: c1, encontroId: encontroAntigo } });
+      expect(f.status).toBe('PRESENTE');
+    });
+
+    it('catequizando com histórico não pode ser excluído (409) e nada é apagado', async () => {
+      const antes = await prisma.catequizandoTurmaVinculo.count({
+        where: { catequizandoId: { in: [c1, c2, c3, c4] } },
+      });
+      await del('admin', `/api/catequizandos/${c1}`, {}).expect(409);
+      expect(await prisma.catequizando.count({ where: { id: c1 } })).toBe(1);
+      expect(await prisma.catequizandoTurmaVinculo.count({ where: { catequizandoId: { in: [c1, c2, c3, c4] } } })).toBe(
+        antes,
+      );
+    });
+
+    it('escrever turmaId sem histórico é recusado pelo banco (CT001) e vira 409; nada muda', async () => {
+      const atual = (await prisma.catequizando.findUniqueOrThrow({ where: { id: c2 } })).turmaId;
+      const outra = atual === turma1 ? turma1b : turma1;
+      let erro: unknown;
+      try {
+        await prisma.catequizando.update({ where: { id: c2 }, data: { turmaId: outra } });
+      } catch (e) {
+        erro = e;
+      }
+      expect(erro).toBeDefined();
+      expect(traduzirErroVinculo(erro)?.getStatus()).toBe(409);
+      expect((await prisma.catequizando.findUniqueOrThrow({ where: { id: c2 } })).turmaId).toBe(atual);
+    });
+
+    it('o histórico é imutável: UPDATE de vínculo encerrado e DELETE são recusados', async () => {
+      const [encerrado] = (await vinculosDe(c1)).filter((v) => v.fimEm !== null);
+      await expect(
+        prisma.catequizandoTurmaVinculo.update({ where: { id: encerrado.id }, data: { motivo: 'adulterado' } }),
+      ).rejects.toThrow(/VINCULO_TURMA_INCONSISTENTE/);
+      await expect(prisma.catequizandoTurmaVinculo.delete({ where: { id: encerrado.id } })).rejects.toThrow(
+        /VINCULO_TURMA_INCONSISTENTE/,
+      );
     });
   });
 });

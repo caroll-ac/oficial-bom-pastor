@@ -1,7 +1,8 @@
 import './common/utils/bigint-json';
 import { Module } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
-import { APP_GUARD } from '@nestjs/core';
+import { APP_FILTER, APP_GUARD } from '@nestjs/core';
+import { VinculoTurmaExceptionFilter } from './modules/vinculos-turma/vinculo-turma.filter';
 import { ThrottlerModule } from '@nestjs/throttler';
 import { PrismaModule } from './common/prisma/prisma.module';
 import { RolesGuard } from './common/guards/roles.guard';
@@ -83,6 +84,7 @@ import { EncontrosModule } from './modules/encontros/encontros.module';
     // NotificacoesModule,
   ],
   providers: [
+    { provide: APP_FILTER, useClass: VinculoTurmaExceptionFilter },
     {
       provide: APP_GUARD,
       useClass: JwtAuthGuard,

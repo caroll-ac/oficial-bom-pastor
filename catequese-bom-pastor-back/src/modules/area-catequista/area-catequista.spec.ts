@@ -26,6 +26,7 @@ import { EncontrosService } from '../encontros/encontros.service';
 import { FrequenciaService } from '../frequencia/frequencia.service';
 import { filtroConteudoAcessivel } from '../conteudos/acesso-conteudo';
 import { AreaCatequistaService } from './area-catequista.service';
+import { VinculoTurmaService } from '../vinculos-turma/vinculo-turma.service';
 
 describe('Área do catequista', () => {
   const prisma = {
@@ -41,6 +42,7 @@ describe('Área do catequista', () => {
     conteudoCatequetico: { findMany: jest.fn(), findUnique: jest.fn(), findFirst: jest.fn(), create: jest.fn() },
     etapaConteudo: { deleteMany: jest.fn(), createMany: jest.fn() },
     materialApoio: { findFirst: jest.fn(), create: jest.fn() },
+    catequizandoTurmaVinculo: { findFirst: jest.fn(), updateMany: jest.fn(), create: jest.fn() },
     $transaction: jest.fn(),
   };
   const storage = { getPrivateFileUrl: jest.fn(), uploadPrivateBufferDocument: jest.fn(), deleteObject: jest.fn() };
@@ -55,6 +57,7 @@ describe('Área do catequista', () => {
         // Serviços centrais reais: a rota da área do catequista deve delegar a eles, sem regra própria.
         EncontrosService,
         FrequenciaService,
+        VinculoTurmaService,
         { provide: PrismaService, useValue: prisma },
         { provide: S3StorageService, useValue: storage },
       ],
@@ -376,12 +379,17 @@ describe('Área do catequista', () => {
   it('não transfere catequizando já alocado', async () => {
     prisma.turma.findUnique.mockResolvedValue({ id: 4n });
     prisma.catequizando.updateMany.mockResolvedValueOnce({ count: 0 }).mockResolvedValueOnce({ count: 1 });
-    await expect(service.vincularCatequizando('4', '2')).rejects.toBeInstanceOf(ConflictException);
-    await expect(service.vincularCatequizando('4', '2')).resolves.toEqual({ vinculado: true });
+    prisma.catequizandoTurmaVinculo.create.mockResolvedValue({ id: 9n });
+    await expect(service.vincularCatequizando('4', '2', '7')).rejects.toBeInstanceOf(ConflictException);
+    expect(prisma.catequizandoTurmaVinculo.create).not.toHaveBeenCalled(); // sem turma atual alterada, sem histórico
+    await expect(service.vincularCatequizando('4', '2', '7')).resolves.toEqual({ vinculado: true });
     expect(prisma.catequizando.updateMany).toHaveBeenCalledWith({
       where: { id: 2n, turmaId: null },
       data: { turmaId: 4n },
     });
+    expect(prisma.catequizandoTurmaVinculo.create.mock.calls[0][0].data).toEqual(
+      expect.objectContaining({ catequizandoId: 2n, turmaId: 4n, origem: 'ATRIBUICAO', usuarioInicioId: 7n }),
+    );
   });
 
   it('lista catequistas com suas turmas, em ordem alfabética', async () => {

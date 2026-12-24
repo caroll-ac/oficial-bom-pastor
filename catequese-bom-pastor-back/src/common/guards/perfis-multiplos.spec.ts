@@ -17,6 +17,10 @@ import { CatequizandosController } from '../../modules/alunos/alunos.controller'
 import { CatequizandosService } from '../../modules/alunos/alunos.service';
 import { ResponsaveisController } from '../../modules/responsaveis/responsaveis.controller';
 import { ResponsaveisService } from '../../modules/responsaveis/responsaveis.service';
+import { TurmasController } from '../../modules/turmas/turmas.controller';
+import { TurmasService } from '../../modules/turmas/turmas.service';
+import { AreaCatequistaController } from '../../modules/area-catequista/area-catequista.controller';
+import { AreaCatequistaService } from '../../modules/area-catequista/area-catequista.service';
 
 // Guards reais (JWT + CurrentUserGuard + RolesGuard); só os serviços e o banco são simulados.
 // O backend relê os perfis do banco: o que o token afirma sobre perfis não concede nada.
@@ -44,7 +48,10 @@ describe('Autorização com múltiplos perfis (guards reais)', () => {
   const catequizandos = {
     findAll: jest.fn().mockResolvedValue({ total: 0, catequizandos: [] }),
     updateTurma: jest.fn().mockResolvedValue({}),
+    desvincularTurma: jest.fn().mockResolvedValue({}),
   };
+  const turmas = { findAll: jest.fn().mockResolvedValue({}), findOne: jest.fn().mockResolvedValue({}) };
+  const areaCatequista = { turmas: jest.fn().mockResolvedValue([]) };
   const responsaveis = { getFilhos: jest.fn().mockResolvedValue([]), getTurmaDoFilho: jest.fn().mockResolvedValue({}) };
 
   const prisma = {
@@ -75,12 +82,21 @@ describe('Autorização com múltiplos perfis (guards reais)', () => {
   beforeAll(async () => {
     process.env.JWT_SECRET = 'test-secret';
     const module = await Test.createTestingModule({
-      controllers: [FrequenciaController, EncontrosController, CatequizandosController, ResponsaveisController],
+      controllers: [
+        FrequenciaController,
+        EncontrosController,
+        CatequizandosController,
+        ResponsaveisController,
+        TurmasController,
+        AreaCatequistaController,
+      ],
       providers: [
         { provide: FrequenciaService, useValue: frequencia },
         { provide: EncontrosService, useValue: encontros },
         { provide: CatequizandosService, useValue: catequizandos },
         { provide: ResponsaveisService, useValue: responsaveis },
+        { provide: TurmasService, useValue: turmas },
+        { provide: AreaCatequistaService, useValue: areaCatequista },
         { provide: PrismaService, useValue: prisma },
         { provide: ConfigService, useValue: { get: () => 'test-secret' } },
         JwtStrategy,
@@ -190,6 +206,101 @@ describe('Autorização com múltiplos perfis (guards reais)', () => {
       .get('/encontros')
       .set('Authorization', como('24', ['SECRETARIA']))
       .expect(403);
+  });
+
+  describe('desvinculação, turmas e área do Catequista', () => {
+    const desvincular = (auth: string) =>
+      http()
+        .post('/catequizandos/5/desvincular-turma')
+        .set('Authorization', auth)
+        .send({ justificativa: 'Mudou de cidade' });
+
+    it('Administrador + Coordenador e Coordenador + Catequista desvinculam; o papel é sempre um perfil que possuem', async () => {
+      await desvincular(como('30', ['COORDENADOR', 'ADMINISTRADOR'])).expect(201);
+      expect(catequizandos.desvincularTurma).toHaveBeenLastCalledWith(
+        '5',
+        { justificativa: 'Mudou de cidade' },
+        '30',
+        'ADMINISTRADOR',
+      );
+      await desvincular(como('31', ['CATEQUISTA', 'COORDENADOR'])).expect(201);
+      expect(catequizandos.desvincularTurma).toHaveBeenLastCalledWith(
+        '5',
+        { justificativa: 'Mudou de cidade' },
+        '31',
+        'COORDENADOR',
+      );
+    });
+
+    it('Responsável + Catequista, Secretaria e Secretaria + Responsável não desvinculam (sem perfil autorizado)', async () => {
+      catequizandos.desvincularTurma.mockClear();
+      for (const [id, perfis] of [
+        ['32', ['RESPONSAVEL', 'CATEQUISTA']],
+        ['33', ['SECRETARIA']],
+        ['34', ['SECRETARIA', 'RESPONSAVEL']],
+      ] as const) {
+        await desvincular(como(id, [...perfis])).expect(403);
+      }
+      await http().post('/catequizandos/5/desvincular-turma').send({ justificativa: 'abcde' }).expect(401);
+      expect(catequizandos.desvincularTurma).not.toHaveBeenCalled();
+    });
+
+    it('área do Catequista: Coordenador + Catequista e Responsável + Catequista entram; Coordenador puro não', async () => {
+      await http()
+        .get('/area-catequista/turmas')
+        .set('Authorization', como('35', ['COORDENADOR', 'CATEQUISTA']))
+        .expect(200);
+      expect(areaCatequista.turmas).toHaveBeenLastCalledWith('35'); // escopo pelo próprio usuário, não pela coordenação
+      await http()
+        .get('/area-catequista/turmas')
+        .set('Authorization', como('36', ['RESPONSAVEL', 'CATEQUISTA']))
+        .expect(200);
+      areaCatequista.turmas.mockClear();
+      await http()
+        .get('/area-catequista/turmas')
+        .set('Authorization', como('37', ['COORDENADOR']))
+        .expect(403);
+      await http()
+        .get('/area-catequista/turmas')
+        .set('Authorization', como('38', ['ADMINISTRADOR']))
+        .expect(403);
+      expect(areaCatequista.turmas).not.toHaveBeenCalled();
+    });
+
+    it('turmas: o serviço recebe os perfis reais para decidir o papel desta operação', async () => {
+      await http()
+        .get('/turmas')
+        .set('Authorization', como('39', ['SECRETARIA', 'CATEQUISTA']))
+        .expect(200);
+      expect(turmas.findAll).toHaveBeenLastCalledWith(
+        20,
+        0,
+        'SECRETARIA',
+        '39',
+        expect.arrayContaining(['SECRETARIA', 'CATEQUISTA']),
+      );
+      await http()
+        .get('/turmas/1')
+        .set('Authorization', como('40', ['COORDENADOR', 'CATEQUISTA']))
+        .expect(200);
+      expect(turmas.findOne).toHaveBeenLastCalledWith(
+        '1',
+        'COORDENADOR',
+        '40',
+        expect.arrayContaining(['COORDENADOR', 'CATEQUISTA']),
+      );
+    });
+
+    it('catequizandos: perfis reais chegam ao serviço (união de escopos), nunca os do token', async () => {
+      await http()
+        .get('/catequizandos')
+        .set('Authorization', como('41', ['RESPONSAVEL', 'CATEQUISTA'], ['ADMINISTRADOR']))
+        .expect(200);
+      const chamada = catequizandos.findAll.mock.lastCall as unknown[];
+      expect(chamada[3]).toBe('CATEQUISTA'); // papel resolvido a partir dos perfis do banco, não do token
+      expect(chamada[8]).toEqual(expect.arrayContaining(['RESPONSAVEL', 'CATEQUISTA']));
+      expect(chamada[8]).not.toContain('ADMINISTRADOR');
+    });
   });
 
   it('usuário inexistente ou sem perfis no banco é recusado', async () => {

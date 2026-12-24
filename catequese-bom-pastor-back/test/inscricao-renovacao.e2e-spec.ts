@@ -6,28 +6,15 @@ import { AppModule } from '../src/app.module';
 import { MailerService } from '../src/common/mailer/mailer.service';
 import { PrismaService } from '../src/common/prisma/prisma.service';
 import { S3StorageService } from '../src/common/storage/s3-storage.service';
+import { assertBancoE2E, assertConectadoAoBancoE2E } from './support/banco-e2e';
 
-// Este e2e grava no banco. Só roda com TEST_DATABASE_URL e somente no PostgreSQL isolado de homologação.
+// Este e2e grava no banco. Só roda com TEST_DATABASE_URL e somente no banco descartável de e2e (catequese_e2e_temp).
 const databaseUrl = process.env.TEST_DATABASE_URL;
-const describeDatabase = databaseUrl ? describe : describe.skip;
-
-const ISOLATED_HOSTS = ['localhost', '127.0.0.1'];
-const ISOLATED_PORT = '55433';
-const ISOLATED_DATABASE = 'catequese_homolog_test';
-
-function assertIsolatedDatabase(url: string) {
-  const parsed = new URL(url);
-  const database = parsed.pathname.replace(/^\//, '');
-  if (!ISOLATED_HOSTS.includes(parsed.hostname) || parsed.port !== ISOLATED_PORT || database !== ISOLATED_DATABASE) {
-    throw new Error(
-      `TEST_DATABASE_URL deve apontar para localhost:${ISOLATED_PORT}/${ISOLATED_DATABASE}. Teste e2e abortado sem tocar no banco.`,
-    );
-  }
-}
+// TEST_DATABASE_URL é obrigatória: sem ela a suíte FALHA (não é ignorada) e nenhum banco é tocado.
 
 type SentMail = { to: string[]; subject: string; text: string };
 
-describeDatabase('Matrícula, conta do responsável e rematrícula (PostgreSQL isolado)', () => {
+describe('Matrícula, conta do responsável e rematrícula (banco de e2e)', () => {
   let app: INestApplication;
   let prisma: PrismaService;
   const suffix = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
@@ -79,14 +66,17 @@ describeDatabase('Matrícula, conta do responsável e rematrícula (PostgreSQL i
   };
 
   beforeAll(async () => {
-    assertIsolatedDatabase(databaseUrl as string);
-    process.env.DATABASE_URL = databaseUrl;
+    assertBancoE2E(databaseUrl);
+    process.env.DATABASE_URL = databaseUrl; // só a URL validada; o valor anterior de DATABASE_URL nunca é usado
     process.env.JWT_SECRET = 'test-secret-for-isolated-e2e';
     process.env.JWT_REFRESH_SECRET = 'test-refresh-secret-for-isolated-e2e';
     delete process.env.DISABLE_AUTH;
 
     // Somente serviços externos são substituídos (S3 e SMTP). Autenticação, guards e banco são os reais.
     const module = await Test.createTestingModule({ imports: [AppModule] })
+      // O Prisma recebe explicitamente a URL validada, sem depender do ambiente nem de .env.
+      .overrideProvider(PrismaService)
+      .useFactory({ factory: () => new PrismaService({ datasourceUrl: databaseUrl }) })
       .overrideProvider(S3StorageService)
       .useValue({
         uploadPrivateBufferDocument: async (_buffer: Buffer, _mime: string, folder: string, label: string) => {
@@ -126,12 +116,7 @@ describeDatabase('Matrícula, conta do responsável e rematrícula (PostgreSQL i
     await app.init();
     prisma = app.get(PrismaService);
 
-    const [{ current_database: currentDatabase }] = await prisma.$queryRaw<{ current_database: string }[]>`
-      SELECT current_database()
-    `;
-    if (currentDatabase !== ISOLATED_DATABASE) {
-      throw new Error(`Conectado a "${currentDatabase}", não ao banco isolado. Teste e2e abortado.`);
-    }
+    await assertConectadoAoBancoE2E(prisma);
 
     const period = await prisma.renovacaoConfiguracao.findUnique({ where: { id: 1 } });
     hadPeriodRow = Boolean(period);
@@ -317,9 +302,15 @@ describeDatabase('Matrícula, conta do responsável e rematrícula (PostgreSQL i
       .expect(400);
 
     tokens.parent = await login(parentEmail, newPassword);
-    const mine = await request(http()).get('/api/matriculas/minhas').set('Authorization', bearer(tokens.parent)).expect(200);
+    const mine = await request(http())
+      .get('/api/matriculas/minhas')
+      .set('Authorization', bearer(tokens.parent))
+      .expect(200);
     expect(mine.body.map((item: { id: string }) => item.id)).toEqual([matriculaId]);
-    const others = await request(http()).get('/api/matriculas/minhas').set('Authorization', bearer(tokens.other)).expect(200);
+    const others = await request(http())
+      .get('/api/matriculas/minhas')
+      .set('Authorization', bearer(tokens.other))
+      .expect(200);
     expect(others.body).toEqual([]);
   });
 
@@ -327,7 +318,11 @@ describeDatabase('Matrícula, conta do responsável e rematrícula (PostgreSQL i
     const admin = bearer(tokens.admin);
     const parent = bearer(tokens.parent);
     await request(http()).delete('/api/renovacoes/periodo').set('Authorization', admin).expect(200);
-    await request(http()).put('/api/renovacoes/periodo').set('Authorization', parent).send({ dataLiberacao: '2000-01-01' }).expect(403);
+    await request(http())
+      .put('/api/renovacoes/periodo')
+      .set('Authorization', parent)
+      .send({ dataLiberacao: '2000-01-01' })
+      .expect(403);
     await renewalRequest(tokens.parent, childId, true).expect(403);
 
     const opened = await request(http())
@@ -339,8 +334,15 @@ describeDatabase('Matrícula, conta do responsável e rematrícula (PostgreSQL i
 
     const before = await request(http()).get('/api/renovacoes/me').set('Authorization', parent).expect(200);
     const child = before.body.catequizandos.find((item: { id: string }) => item.id === childId);
-    expect(child.documentosFaltantes.sort()).toEqual(['certidaoNascimento', 'certificadoBatismo', 'comprovanteEndereco']);
-    const otherChildren = await request(http()).get('/api/renovacoes/me').set('Authorization', bearer(tokens.other)).expect(200);
+    expect(child.documentosFaltantes.sort()).toEqual([
+      'certidaoNascimento',
+      'certificadoBatismo',
+      'comprovanteEndereco',
+    ]);
+    const otherChildren = await request(http())
+      .get('/api/renovacoes/me')
+      .set('Authorization', bearer(tokens.other))
+      .expect(200);
     expect(otherChildren.body.catequizandos.some((item: { id: string }) => item.id === childId)).toBe(false);
 
     await renewalRequest(tokens.other, childId, true).expect(404);
@@ -351,19 +353,40 @@ describeDatabase('Matrícula, conta do responsável e rematrícula (PostgreSQL i
     await renewalRequest(tokens.parent, childId, true).expect(409);
 
     await request(http()).get('/api/renovacoes').set('Authorization', parent).expect(403);
-    const list = await request(http()).get('/api/renovacoes').set('Authorization', bearer(tokens.secretaria)).expect(200);
+    const list = await request(http())
+      .get('/api/renovacoes')
+      .set('Authorization', bearer(tokens.secretaria))
+      .expect(200);
     const entry = list.body.find((item: { id: string }) => item.id === renewalId);
     expect(entry.comprovanteUrl).toContain('storage.invalid');
     expect(entry.documentos.every((doc: { url: string | null }) => Boolean(doc.url))).toBe(true);
 
-    await request(http()).patch(`/api/renovacoes/${renewalId}`).set('Authorization', parent).send({ status: 'APPROVED' }).expect(403);
-    await request(http()).patch(`/api/renovacoes/${renewalId}`).set('Authorization', admin).send({ status: 'REJECTED' }).expect(400);
-    await request(http()).patch(`/api/renovacoes/${renewalId}`).set('Authorization', admin).send({ status: 'APPROVED' }).expect(200);
-    await request(http()).patch(`/api/renovacoes/${renewalId}`).set('Authorization', admin).send({ status: 'APPROVED' }).expect(409);
+    await request(http())
+      .patch(`/api/renovacoes/${renewalId}`)
+      .set('Authorization', parent)
+      .send({ status: 'APPROVED' })
+      .expect(403);
+    await request(http())
+      .patch(`/api/renovacoes/${renewalId}`)
+      .set('Authorization', admin)
+      .send({ status: 'REJECTED' })
+      .expect(400);
+    await request(http())
+      .patch(`/api/renovacoes/${renewalId}`)
+      .set('Authorization', admin)
+      .send({ status: 'APPROVED' })
+      .expect(200);
+    await request(http())
+      .patch(`/api/renovacoes/${renewalId}`)
+      .set('Authorization', admin)
+      .send({ status: 'APPROVED' })
+      .expect(409);
 
     const after = await request(http()).get('/api/renovacoes/me').set('Authorization', parent).expect(200);
     expect(after.body.renovacoes.find((item: { id: string }) => item.id === renewalId).status).toBe('APPROVED');
-    expect(after.body.catequizandos.find((item: { id: string }) => item.id === childId).documentosFaltantes).toEqual([]);
+    expect(after.body.catequizandos.find((item: { id: string }) => item.id === childId).documentosFaltantes).toEqual(
+      [],
+    );
   });
 
   it('permite reenviar a rematrícula recusada e preserva o histórico da decisão', async () => {
@@ -380,7 +403,10 @@ describeDatabase('Matrícula, conta do responsável e rematrícula (PostgreSQL i
       .send({ status: 'REJECTED', observacoes: 'Comprovante ilegível' })
       .expect(200);
 
-    const mine = await request(http()).get('/api/renovacoes/me').set('Authorization', bearer(tokens.parent)).expect(200);
+    const mine = await request(http())
+      .get('/api/renovacoes/me')
+      .set('Authorization', bearer(tokens.parent))
+      .expect(200);
     const renewal = mine.body.renovacoes.find((item: { id: string }) => item.id === first.body.id);
     expect(renewal.status).toBe('REJECTED');
     expect(renewal.mensagens).toEqual(
