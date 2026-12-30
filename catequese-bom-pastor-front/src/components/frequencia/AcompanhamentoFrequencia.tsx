@@ -14,8 +14,8 @@ type Acompanhamento = {
     total: number;
     itens: { catequizandoId: string; nome: string; turmaId: string; turmaNome: string; percentualPresenca: number; registros: number }[];
   };
-  chamadas: { pendentes: number; parciais: number; turmasComPendencia: number };
-  turmas: { turmaId: string; nome: string; pendentes: number; parciais: number; abaixoDoLimite: number }[];
+  chamadas: { pendentes: number; parciais: number; turmasComPendencia: number; legadas?: number; necessitamRevisao?: number };
+  turmas: { turmaId: string; nome: string; pendentes: number; parciais: number; abaixoDoLimite: number; legadas?: number; necessitamRevisao?: number }[];
 };
 
 const analiseFrequenciaDaTurma = (turmaId: string) => `/coordenador/analisar-frequencia?turmaId=${encodeURIComponent(turmaId)}`;
@@ -71,6 +71,14 @@ export function AcompanhamentoFrequencia() {
             <StatCard label="Chamadas pendentes" value={dados.chamadas.pendentes} tone={dados.chamadas.pendentes ? "warning" : "success"} hint="Encontros realizados sem nenhuma frequência" />
             <StatCard label="Chamadas parciais" value={dados.chamadas.parciais} tone={dados.chamadas.parciais ? "warning" : "success"} hint="Frequência de parte da turma" />
           </div>
+
+          {((dados.chamadas.legadas ?? 0) > 0 || (dados.chamadas.necessitamRevisao ?? 0) > 0) && (
+            <p role="status" className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">
+              {dados.chamadas.legadas ? `${dados.chamadas.legadas} chamada(s) de histórico legado (composição da turma estimada, sem início de vínculo conhecido). ` : ""}
+              {dados.chamadas.necessitamRevisao ? `${dados.chamadas.necessitamRevisao} chamada(s) necessitam revisão (frequência de quem não estava na turma na data). ` : ""}
+              Abra a análise da turma para conferir.
+            </p>
+          )}
 
           {(dados.turmas.length > 0 || dados.catequizandosAbaixoDoLimite.itens.length > 0) && (
             <div className="grid gap-6 lg:grid-cols-2">

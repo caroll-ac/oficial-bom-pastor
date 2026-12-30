@@ -3,7 +3,7 @@ import Index from "@/pages/public/Index";
 import Login from "@/pages/public/Login";
 import EsqueciSenha from "@/pages/public/EsqueciSenha";
 import NotFound from "@/pages/public/NotFound";
-import { RenovacaoAdmin, RenovacaoResponsavel, RenovacaoSecretaria } from "@/pages/public/Renovacao";
+import { RenovacaoAdmin, RenovacaoResponsavel } from "@/pages/public/Renovacao";
 import ParentDocumentos from "@/pages/responsavel/ParentDocumentos";
 import ParentDashboard from "@/pages/responsavel/ParentDashboard";
 import ParentComunicacao from "@/pages/responsavel/ParentComunicacao";
@@ -19,11 +19,12 @@ import CentralAdministrativa from "@/pages/shared/CentralAdministrativa";
 import AdministrarUsuarios from "@/pages/shared/AdministrarUsuarios";
 import NovoUsuario from "@/pages/admin/usuarios/NovoUsuario";
 import DetalheUsuario from "@/pages/admin/usuarios/DetalheUsuario";
-import AreaCatequista from "@/pages/catequista/AreaCatequista";
 import AdministrarConteudos from "@/pages/catequista/AdministrarConteudos";
 import NovoConteudo from "@/pages/admin/conteudos/NovoConteudo";
 import DetalheConteudo from "@/pages/admin/conteudos/DetalheConteudo";
 import AdministrarTurmas from "@/pages/catequista/AdministrarTurmas";
+import MinhasTurmasPage from "@/pages/catequista/minhas-turmas/MinhasTurmasPage";
+import DetalheTurmaCatequista from "@/pages/catequista/minhas-turmas/DetalheTurmaCatequista";
 import NovaTurma from "@/pages/admin/turmas/NovaTurma";
 import DetalheTurma from "@/pages/admin/turmas/DetalheTurma";
 import AdministrarCatequistas from "@/pages/admin/catequistas/AdministrarCatequistas";
@@ -31,6 +32,8 @@ import { RegistrarFrequenciaPage } from "@/pages/catequista/frequencia/Registrar
 import MatriculaPage from "@/pages/public/MatriculaPage";
 import FuncionalidadeIndisponivel from "@/pages/shared/FuncionalidadeIndisponivel";
 import SecretariaMatriculasPage from "@/pages/secretaria/SecretariaMatriculasPage";
+import SecretariaDashboardPage from "@/pages/secretaria/SecretariaDashboardPage";
+import SecretariaRenovacoesPage from "@/pages/secretaria/SecretariaRenovacoesPage";
 import CoordenadorMatriculasPage from "@/pages/coordenador/CoordenadorMatriculasPage";
 import ConfiguracaoFrequencia from "@/pages/configuracoes/ConfiguracaoFrequencia";
 import ListaEventos from "@/pages/eventos/ListaEventos";
@@ -40,6 +43,10 @@ import GerenciarCatequizando from "@/pages/catequizandos/GerenciarCatequizando";
 import { AtribuirTurmaPage } from "@/pages/coordenador/AtribuirTurmaPage";
 import { AnalisarFrequenciaPage } from "@/pages/coordenador/frequencia/AnalisarFrequencia";
 import { CoordenadorEncontrosPage } from "@/pages/coordenador/encontros/ListarEncontros";
+import EventosCatequistaPage from "@/pages/catequista/eventos/EventosCatequistaPage";
+import MateriaisCatequistaPage from "@/pages/catequista/materiais/MateriaisCatequistaPage";
+import AlertasFrequenciaPage from "@/pages/catequista/alertas/AlertasFrequenciaPage";
+import DashboardCatequistaPage from "@/pages/catequista/dashboard/DashboardCatequistaPage";
 import { DetalhesEncontroPage } from "@/pages/catequista/encontros/DetalhesEncontro";
 import { ResponsavelEncontrosPage } from "@/pages/responsavel/encontros/MeusEncontros";
 
@@ -57,14 +64,15 @@ const AppRoutes = () => (
               <Route path="/pre-matricula" element={<Navigate to="/matricula" replace />} />
               <Route element={<ProtectedRoute />} >
                 <Route path="/perfil" element={<MeuPerfil />} />
-                <Route element={<ProtectedRoute roles={["admin", "coordenador", "catequista"]} />}>
+                <Route element={<ProtectedRoute roles={["admin", "coordenador", "catequista", "secretaria"]} />}>
                   <Route path="/comunicacao" element={<ParentComunicacao />} />
                   <Route path="/comunicacao/nova" element={<NovaMensagem />} />
                 </Route>
 
                 <Route element={<ProtectedRoute roles={["secretaria", "coordenador", "admin"]} />}>
+                <Route path="/secretaria" element={<SecretariaDashboardPage />} />
                 <Route path="/secretaria/matriculas" element={<SecretariaMatriculasPage />} />
-                <Route path="/secretaria/renovacoes" element={<RenovacaoSecretaria />} />
+                <Route path="/secretaria/renovacoes" element={<SecretariaRenovacoesPage />} />
                 <Route path="/secretaria/catequizandos" element={<ListaCatequizandos />} />
                 <Route path="/secretaria/catequizandos/:id" element={<GerenciarCatequizando />} />
                 </Route>
@@ -140,15 +148,18 @@ const AppRoutes = () => (
                 </Route>
 
                 <Route element={<ProtectedRoute roles={["catequista"]} />}>
-                <Route path="/catequista" element={<AreaCatequista section="dashboard" />} />
+                <Route path="/catequista" element={<DashboardCatequistaPage />} />
+                <Route path="/catequista/alertas-frequencia" element={<AlertasFrequenciaPage />} />
                 <Route path="/catequista/chamada" element={<Navigate to="/catequista/registrar-frequencia" replace />} />
                 <Route path="/catequista/registrar-frequencia" element={<RegistrarFrequenciaPage />} />
                 <Route path="/catequista/encontros" element={<CoordenadorEncontrosPage />} />
                 <Route path="/catequista/encontros/:id" element={<DetalhesEncontroPage />} />
-                <Route path="/catequista/minhas-turmas" element={<AreaCatequista section="turmas" />} />
-                <Route path="/catequista/cronograma" element={<AreaCatequista section="eventos" />} />
-                <Route path="/catequista/material" element={<AreaCatequista section="materiais" />} />
-                <Route path="/catequista/historico" element={<AreaCatequista section="historico" />} />
+                <Route path="/catequista/minhas-turmas" element={<MinhasTurmasPage />} />
+                <Route path="/catequista/minhas-turmas/:turmaId" element={<DetalheTurmaCatequista />} />
+                <Route path="/catequista/eventos" element={<EventosCatequistaPage />} />
+                <Route path="/catequista/cronograma" element={<Navigate to="/catequista/eventos" replace />} />
+                <Route path="/catequista/material" element={<MateriaisCatequistaPage />} />
+                <Route path="/catequista/historico" element={<Navigate to="/catequista/minhas-turmas" replace />} />
                 </Route>
               </Route>
 

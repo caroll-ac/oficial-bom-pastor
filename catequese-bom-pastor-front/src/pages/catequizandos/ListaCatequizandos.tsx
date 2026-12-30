@@ -4,6 +4,7 @@ import { Search } from "lucide-react";
 import { DashboardShell } from "@/components/layout/DashboardShell";
 import { EmptyState, ErrorState, LoadingState } from "@/components/layout/PageStates";
 import { Badge } from "@/components/ui/badge";
+import { MatriculaStatusBadge } from "@/components/matriculas/MatriculaStatusBadge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -12,6 +13,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { useAuth } from "@/contexts/AuthContext";
 import { api } from "@/lib/api";
 import {
+  SITUACOES_CATEQUIZANDO,
   SITUACOES_MATRICULA,
   podeGerenciar,
   rotuloSituacao,
@@ -42,6 +44,7 @@ export default function ListaCatequizandos() {
   const [etapaId, setEtapaId] = useState("");
   const [turmaId, setTurmaId] = useState("");
   const [situacao, setSituacao] = useState("");
+  const [situacaoCat, setSituacaoCat] = useState("");
   const [etapas, setEtapas] = useState<Opcao[]>([]);
   const [turmas, setTurmas] = useState<Opcao[]>([]);
 
@@ -69,6 +72,7 @@ export default function ListaCatequizandos() {
     if (buscaAplicada) params.set("busca", buscaAplicada);
     if (etapaId) params.set("etapaId", etapaId);
     if (situacao) params.set("situacao", situacao);
+    if (situacaoCat) params.set("situacaoCatequizando", situacaoCat);
     if (turmaId === SEM_TURMA) params.set("semTurma", "true");
     else if (turmaId) params.set("turmaId", turmaId);
     void (async () => {
@@ -88,17 +92,20 @@ export default function ListaCatequizandos() {
     return () => {
       ativo = false;
     };
-  }, [pagina, buscaAplicada, etapaId, turmaId, situacao]);
+  }, [pagina, buscaAplicada, etapaId, turmaId, situacao, situacaoCat]);
 
   const aplicar = (fn: () => void) => {
     fn();
     setPagina(0);
   };
   const totalPaginas = Math.max(1, Math.ceil(total / POR_PAGINA));
-  const filtrado = Boolean(buscaAplicada || etapaId || turmaId || situacao);
+  const filtrado = Boolean(buscaAplicada || etapaId || turmaId || situacao || situacaoCat);
 
   return (
-    <DashboardShell title="Catequizandos" description="Consulte e gerencie os catequizandos, suas matrículas e turmas.">
+    <DashboardShell
+      title="Catequizandos"
+      description={gerencia ? "Consulte e gerencie os catequizandos, suas matrículas e turmas." : "Consulte os catequizandos, suas matrículas e turmas. Seu perfil não altera etapa nem turma."}
+    >
       <div className="space-y-4">
         <Card>
           <CardContent className="grid gap-3 pt-6 sm:grid-cols-2 lg:grid-cols-4">
@@ -149,6 +156,15 @@ export default function ListaCatequizandos() {
                 ))}
               </select>
             </div>
+            <div className="space-y-2">
+              <Label htmlFor="filtro-situacao-cat">Situação do catequizando</Label>
+              <select id="filtro-situacao-cat" className={SELECT_CLASS} value={situacaoCat} onChange={(e) => aplicar(() => setSituacaoCat(e.target.value))}>
+                <option value="">Todas</option>
+                {SITUACOES_CATEQUIZANDO.map((s) => (
+                  <option key={s.value} value={s.value}>{s.label}</option>
+                ))}
+              </select>
+            </div>
             {filtrado && (
               <div className="flex items-end">
                 <Button
@@ -160,6 +176,7 @@ export default function ListaCatequizandos() {
                       setEtapaId("");
                       setTurmaId("");
                       setSituacao("");
+                      setSituacaoCat("");
                     })
                   }
                 >
@@ -190,6 +207,7 @@ export default function ListaCatequizandos() {
                       <TableHead>Etapa</TableHead>
                       <TableHead>Turma</TableHead>
                       <TableHead>Matrícula</TableHead>
+                      <TableHead>Situação</TableHead>
                       <TableHead>Responsável</TableHead>
                       <TableHead className="text-right">Ação</TableHead>
                     </TableRow>
@@ -201,7 +219,10 @@ export default function ListaCatequizandos() {
                         <TableCell>{c.etapa?.nome ?? "—"}</TableCell>
                         <TableCell>{c.turma ? c.turma.nome : <Badge variant="secondary">Sem turma</Badge>}</TableCell>
                         <TableCell>
-                          <Badge variant={c.situacaoMatricula === "APROVADA" ? "default" : "outline"}>{rotuloSituacao(c.situacaoMatricula)}</Badge>
+                          {c.situacaoMatricula ? <MatriculaStatusBadge status={c.situacaoMatricula} /> : <Badge variant="outline">{rotuloSituacao(c.situacaoMatricula)}</Badge>}
+                        </TableCell>
+                        <TableCell>
+                          <Badge variant={c.situacao === "INATIVO" ? "secondary" : "outline"}>{c.situacao === "INATIVO" ? "Inativo" : "Ativo"}</Badge>
                         </TableCell>
                         <TableCell>{c.responsavel?.nome ?? "—"}</TableCell>
                         <TableCell className="text-right">

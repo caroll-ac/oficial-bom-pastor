@@ -1,4 +1,4 @@
-import { ArrayMaxSize, ArrayNotEmpty, IsString, IsEnum, IsArray, ValidateNested, IsOptional } from 'class-validator';
+import { ArrayMaxSize, ArrayNotEmpty, MaxLength, IsString, IsEnum, IsArray, ValidateNested, IsOptional } from 'class-validator';
 import { Type } from 'class-transformer';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 
@@ -20,6 +20,12 @@ export class PresencaDto {
   })
   @IsEnum(StatusFrequencia)
   status: StatusFrequencia;
+
+  @ApiPropertyOptional({ example: 'Doença', description: 'Motivo da justificativa (obrigatório ao justificar uma falta)' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  motivo?: string;
 }
 
 export class RegistrarFrequenciaDto {

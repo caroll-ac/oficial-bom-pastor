@@ -81,8 +81,8 @@ export class EncontrosController {
   }
 
   @Post()
-  @Roles('CATEQUISTA', 'COORDENADOR', 'ADMINISTRADOR')
-  @ApiOperation({ summary: 'Criar novo encontro' })
+  @Roles('COORDENADOR', 'ADMINISTRADOR')
+  @ApiOperation({ summary: 'Criar novo encontro (coordenação e administração)' })
   @ApiResponse({
     status: 201,
     description: 'Encontro criado com sucesso',
@@ -97,8 +97,12 @@ export class EncontrosController {
   }
 
   @Patch(':id')
-  @Roles('COORDENADOR', 'ADMINISTRADOR')
-  @ApiOperation({ summary: 'Atualizar encontro' })
+  @Roles('CATEQUISTA', 'COORDENADOR', 'ADMINISTRADOR')
+  @ApiOperation({
+    summary: 'Atualizar encontro',
+    description:
+      'Catequista: só turma vinculada e apenas data e observações (tema e conteúdo são da coordenação); com chamada registrada não altera a data. Encontro cancelado não é editável.',
+  })
   @ApiResponse({
     status: 200,
     description: 'Encontro atualizado com sucesso',

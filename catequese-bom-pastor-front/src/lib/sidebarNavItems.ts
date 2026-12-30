@@ -3,6 +3,7 @@ import {
   Calendar,
   ClipboardList,
   FileText,
+  LayoutDashboard,
   MessageCircle,
   Settings,
   UserRound,
@@ -19,7 +20,7 @@ export const ADMIN_NAV_ITEMS: SidebarNavItem[] = [
   { label: "Catequizandos", to: "/admin/catequizandos", icon: Users },
   { label: "Catequistas", to: "/admin/catequistas", icon: UserRound },
   { label: "Encontros", to: "/coordenador/encontros", icon: Calendar },
-  { label: "Cronograma", to: "/admin/eventos", icon: Calendar },
+  { label: "Eventos", to: "/admin/eventos", icon: Calendar },
   { label: "Matrículas", to: "/secretaria/matriculas", icon: FileText },
   { label: "Decisões de matrícula", to: "/coordenador/matriculas", icon: ClipboardList },
   { label: "Rematrículas", to: "/admin/renovacoes", icon: ClipboardList },
@@ -33,9 +34,8 @@ export const CATECHIST_NAV_ITEMS: SidebarNavItem[] = [
   { label: "Frequência", to: "/catequista/registrar-frequencia", icon: ClipboardList },
   { label: "Encontros", to: "/catequista/encontros", icon: Calendar },
   { label: "Minhas Turmas", to: "/catequista/minhas-turmas", icon: Users },
-  { label: "Cronograma", to: "/catequista/cronograma", icon: Calendar },
+  { label: "Eventos", to: "/catequista/eventos", icon: Calendar },
   { label: "Materiais", to: "/catequista/material", icon: BookOpen },
-  { label: "Histórico", to: "/catequista/historico", icon: Calendar },
   { label: "Meu perfil", to: "/perfil", icon: UserRound },
   // { label: "Músicas", to: "/catequista/musicas", icon: Music },
 ];
@@ -45,16 +45,19 @@ export const PARENT_NAV_ITEMS: SidebarNavItem[] = [
   { label: "Meus Filhos", to: "/pais/filhos", icon: Users },
   { label: "Encontros", to: "/pais/encontros", icon: Calendar },
   { label: "Rematrícula", to: "/pais/renovacao", icon: ClipboardList },
-  { label: "Cronograma", to: "/pais/cronograma", icon: Calendar },
+  { label: "Eventos", to: "/pais/cronograma", icon: Calendar },
   { label: "Documentos", to: "/pais/documentos", icon: FileText,},
   { label: "Comunicação", to: "/pais/comunicacao", icon: MessageCircle },
   { label: "Meu perfil", to: "/perfil", icon: UserRound },
 ];
 
 export const SECRETARIA_NAV_ITEMS: SidebarNavItem[] = [
+  { label: "Dashboard", to: "/secretaria", icon: LayoutDashboard },
   { label: "Catequizandos", to: "/secretaria/catequizandos", icon: Users },
   { label: "Análise de matrículas", to: "/secretaria/matriculas", icon: ClipboardList },
-  { label: "Área de rematrículas", to: "/secretaria/renovacoes", icon: Calendar },
+  { label: "Rematrículas", to: "/secretaria/renovacoes", icon: Calendar },
+  { label: "Comunicação", to: "/comunicacao", icon: MessageCircle },
+  { label: "Meu perfil", to: "/perfil", icon: UserRound },
 ];
 
 export const COORDENADOR_NAV_ITEMS: SidebarNavItem[] = [
@@ -66,7 +69,7 @@ export const COORDENADOR_NAV_ITEMS: SidebarNavItem[] = [
   { label: "Catequistas", to: "/coordenador/catequistas", icon: UserRound },
   { label: "Atribuir turma", to: "/coordenador/atribuir-turma", icon: Users },
   { label: "Encontros", to: "/coordenador/encontros", icon: Calendar },
-  { label: "Cronograma", to: "/coordenador/eventos", icon: Calendar },
+  { label: "Eventos", to: "/coordenador/eventos", icon: Calendar },
   { label: "Frequência por turma", to: "/coordenador/analisar-frequencia", icon: ClipboardList },
   { label: "Matrículas", to: "/secretaria/matriculas", icon: FileText },
   { label: "Decisões de matrícula", to: "/coordenador/matriculas", icon: ClipboardList },

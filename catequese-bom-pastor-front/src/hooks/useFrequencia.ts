@@ -1,5 +1,6 @@
 import { fetchWithAuth } from '@/lib/api';
 import { useState, useCallback } from 'react';
+import type { ChamadaInfo } from '@/components/frequencia/ConfiabilidadeChamada';
 import { useToast } from './use-toast';
 
 export interface EncontroChamada {
@@ -7,11 +8,14 @@ export interface EncontroChamada {
   turmaId: string;
   data: string;
   tema?: string | null;
+  observacoes?: string | null;
   conteudo?: { id: string; titulo: string } | null;
   cancelado?: boolean;
-  chamada: { situacao: 'PENDENTE' | 'PARCIAL' | 'CONCLUIDA'; registrados: number; esperados: number };
+  chamada: ChamadaInfo;
   // presenca null = ainda sem registro (pendente); AUSENTE só aparece quando a falta foi registrada
-  catequizandos: Array<{ id: string; nome: string; presenca: 'PRESENTE' | 'AUSENTE' | 'JUSTIFICADO' | null }>;
+  catequizandos: Array<{ id: string; nome: string; presenca: 'PRESENTE' | 'AUSENTE' | 'JUSTIFICADO' | null; motivo?: string | null }>;
+  // frequência registrada de quem não era da turma na data (preservada, somente leitura)
+  registrosForaDoVinculo?: Array<{ id: string; nome: string; presenca: 'PRESENTE' | 'AUSENTE' | 'JUSTIFICADO' }>;
 }
 
 export type Encontro = EncontroChamada;
@@ -21,6 +25,7 @@ export interface EstatisticasTurma {
   totalEncontros: number;
   encontrosCancelados: number;
   chamadas: { pendentes: number; parciais: number; concluidas: number };
+  confiabilidade?: { confirmadas: number; legadas: number; necessitamRevisao: number };
   totalRegistros: number;
   presentes: number;
   ausentes: number;
@@ -114,7 +119,7 @@ export function useFrequencia(options: UseFrequenciaOptions = {}) {
   );
 
   const registrarFrequencia = useCallback(
-    async (encontroId: string, presencas: Array<{ catequizandoId: string; status: 'PRESENTE' | 'AUSENTE' | 'JUSTIFICADO' }>) => {
+    async (encontroId: string, presencas: Array<{ catequizandoId: string; status: 'PRESENTE' | 'AUSENTE' | 'JUSTIFICADO'; motivo?: string }>) => {
       setLoading(true);
       setError(null);
       try {

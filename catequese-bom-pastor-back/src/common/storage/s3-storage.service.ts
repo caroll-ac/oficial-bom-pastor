@@ -1,4 +1,4 @@
-import { Injectable, InternalServerErrorException } from '@nestjs/common';
+import { Injectable, InternalServerErrorException, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import {
   CreateBucketCommand,
@@ -18,6 +18,7 @@ export type UploadedStorageFile = {
 
 @Injectable()
 export class S3StorageService {
+  private readonly logger = new Logger(S3StorageService.name);
   private readonly client: S3Client;
   private readonly publicClient?: S3Client;
   private readonly bucket: string;
@@ -97,7 +98,8 @@ export class S3StorageService {
           ContentType: mimeType,
         }),
       );
-    } catch {
+    } catch (error) {
+      this.registrarFalha(`Falha ao enviar objeto (${key}) ao bucket "${this.bucket}"`, error);
       throw new InternalServerErrorException('Falha ao enviar arquivo para o storage');
     }
 
@@ -114,13 +116,21 @@ export class S3StorageService {
           Key: key,
         }),
       );
-    } catch {
+    } catch (error) {
+      this.registrarFalha(`Falha ao remover objeto (${key}) do bucket "${this.bucket}"`, error);
       throw new InternalServerErrorException('Falha ao remover arquivo do storage');
     }
   }
 
+  /** Registra a causa real (nunca credenciais) que antes era descartada e virava só um 500 genérico. */
+  private registrarFalha(contexto: string, error: unknown) {
+    const causa = error instanceof Error ? `${error.name}: ${error.message}` : String(error);
+    this.logger.error(`${contexto} (endpoint: ${this.endpoint ?? 'padrão AWS'}). Causa: ${causa}`);
+  }
+
   private ensureS3Config() {
     if (!this.bucket) {
+      this.logger.error('S3_BUCKET não está configurado: defina as variáveis S3_* no ambiente do backend.');
       throw new InternalServerErrorException('S3_BUCKET nao configurado');
     }
   }
@@ -141,7 +151,8 @@ export class S3StorageService {
     try {
       await this.client.send(new CreateBucketCommand({ Bucket: this.bucket }));
       this.bucketReady = true;
-    } catch {
+    } catch (error) {
+      this.registrarFalha(`Falha ao criar o bucket "${this.bucket}"`, error);
       throw new InternalServerErrorException('Falha ao preparar bucket no storage');
     }
   }

@@ -53,11 +53,31 @@ export class AreaResponsavelService {
         perfis: { some: { perfil: { nome: { in: [USER_ROLES.RESPONSAVEL, USER_ROLES.CATEQUISTA] } } } },
       });
     } else {
+      const responsavelOuCatequista =
+        usuario.perfis.includes(USER_ROLES.RESPONSAVEL) || usuario.perfis.includes(USER_ROLES.CATEQUISTA);
       // Responsável e catequista alcançam a administração e a coordenação (e continuam sem acesso a outros perfis).
-      criterios.push({
-        perfis: { some: { perfil: { nome: { in: [USER_ROLES.ADMINISTRADOR, USER_ROLES.COORDENADOR] } } } },
-      });
+      if (responsavelOuCatequista) {
+        criterios.push({
+          perfis: { some: { perfil: { nome: { in: [USER_ROLES.ADMINISTRADOR, USER_ROLES.COORDENADOR] } } } },
+        });
+      }
+      // Secretaria escreve só a responsáveis com matrícula ou rematrícula no sistema, ou que já lhe escreveram.
+      // Nunca vê administração, coordenação, catequistas nem outras equipes.
+      if (usuario.perfis.includes(USER_ROLES.SECRETARIA)) {
+        criterios.push({
+          perfis: { some: { perfil: { nome: USER_ROLES.RESPONSAVEL } } },
+          OR: [
+            { responsavel: { OR: [{ matriculas: { some: {} } }, { renovacoes: { some: {} } }] } },
+            { mensagensEnviadas: { some: { destinatarioId: id } } },
+          ],
+        });
+      }
       if (usuario.perfis.includes(USER_ROLES.RESPONSAVEL)) {
+        // Resposta à Secretaria: só quem já escreveu ao responsável (a lista de secretaria não é exposta).
+        criterios.push({
+          perfis: { some: { perfil: { nome: USER_ROLES.SECRETARIA } } },
+          mensagensEnviadas: { some: { destinatarioId: id } },
+        });
         criterios.push({
           perfis: { some: { perfil: { nome: USER_ROLES.CATEQUISTA } } },
           catequista: { turmas: { some: { turma: { catequizandos: { some: { responsavel: { usuarioId: id } } } } } } },

@@ -74,6 +74,10 @@ describe('Área do responsável', () => {
           OR: [
             { perfis: { some: { perfil: { nome: { in: [USER_ROLES.ADMINISTRADOR, USER_ROLES.COORDENADOR] } } } } },
             {
+              perfis: { some: { perfil: { nome: USER_ROLES.SECRETARIA } } },
+              mensagensEnviadas: { some: { destinatarioId: 1n } },
+            },
+            {
               perfis: { some: { perfil: { nome: USER_ROLES.CATEQUISTA } } },
               catequista: {
                 turmas: { some: { turma: { catequizandos: { some: { responsavel: { usuarioId: 1n } } } } } },
@@ -109,6 +113,44 @@ describe('Área do responsável', () => {
     );
   });
 
+  it('Secretaria alcança só responsáveis com matrícula/rematrícula ou que já lhe escreveram, sem outros perfis', async () => {
+    prisma.usuario.findMany.mockResolvedValue([]);
+    await service.contatos({ id: '5', perfis: [USER_ROLES.SECRETARIA] } as never);
+    expect(prisma.usuario.findMany).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        where: {
+          id: { not: 5n },
+          ativo: true,
+          OR: [
+            {
+              perfis: { some: { perfil: { nome: USER_ROLES.RESPONSAVEL } } },
+              OR: [
+                { responsavel: { OR: [{ matriculas: { some: {} } }, { renovacoes: { some: {} } }] } },
+                { mensagensEnviadas: { some: { destinatarioId: 5n } } },
+              ],
+            },
+          ],
+        },
+      }),
+    );
+  });
+
+  it('Secretaria só envia a destinatário que passa pelo filtro de contatos', async () => {
+    prisma.usuario.findFirst.mockResolvedValue(null);
+    await expect(
+      service.enviar({ id: '5', perfis: [USER_ROLES.SECRETARIA] } as never, '9', 'Olá'),
+    ).rejects.toBeInstanceOf(ForbiddenException);
+    expect(prisma.mensagem.create).not.toHaveBeenCalled();
+    prisma.usuario.findFirst.mockResolvedValue({ id: 9n });
+    prisma.mensagem.create.mockResolvedValue({ id: 3n });
+    await expect(service.enviar({ id: '5', perfis: [USER_ROLES.SECRETARIA] } as never, '9', 'Olá')).resolves.toEqual({
+      id: '3',
+    });
+    expect(prisma.mensagem.create).toHaveBeenCalledWith(
+      expect.objectContaining({ data: { remetenteId: 5n, destinatarioId: 9n, texto: 'Olá', lida: false } }),
+    );
+  });
+
   it('Coordenador alcança responsáveis e catequistas', async () => {
     prisma.usuario.findMany.mockResolvedValue([]);
     await service.contatos({ id: '4', perfis: [USER_ROLES.COORDENADOR] } as never);
@@ -124,7 +166,10 @@ describe('Área do responsável', () => {
   it('Responsável e Catequista podem escrever ao Coordenador, sempre com o remetente autenticado', async () => {
     prisma.usuario.findFirst.mockResolvedValue({ id: 4n });
     prisma.mensagem.create.mockResolvedValue({ id: 8n });
-    for (const [remetente, id] of [[responsavel, 1n], [catequista, 2n]] as const) {
+    for (const [remetente, id] of [
+      [responsavel, 1n],
+      [catequista, 2n],
+    ] as const) {
       await expect(service.enviar(remetente, '4', 'Resposta')).resolves.toEqual({ id: '8' });
       expect(prisma.usuario.findFirst).toHaveBeenLastCalledWith(
         expect.objectContaining({
@@ -132,7 +177,9 @@ describe('Área do responsável', () => {
             AND: [
               expect.objectContaining({
                 OR: expect.arrayContaining([
-                  { perfis: { some: { perfil: { nome: { in: [USER_ROLES.ADMINISTRADOR, USER_ROLES.COORDENADOR] } } } } },
+                  {
+                    perfis: { some: { perfil: { nome: { in: [USER_ROLES.ADMINISTRADOR, USER_ROLES.COORDENADOR] } } } },
+                  },
                 ]),
               }),
               { id: 4n },
@@ -261,11 +308,9 @@ describe('Permissões dos endpoints da área do responsável', () => {
       .get('/cronograma/eventos')
       .set('Authorization', token('RESPONSAVEL'))
       .expect(200);
-    for (const role of ['RESPONSAVEL', 'CATEQUISTA', 'ADMINISTRADOR', 'COORDENADOR']) {
+    for (const role of ['RESPONSAVEL', 'CATEQUISTA', 'ADMINISTRADOR', 'COORDENADOR', 'SECRETARIA']) {
       await request(app.getHttpServer()).get('/comunicacao/recipients').set('Authorization', token(role)).expect(200);
-    }
-    for (const role of ['SECRETARIA']) {
-      await request(app.getHttpServer()).get('/comunicacao/recipients').set('Authorization', token(role)).expect(403);
+      await request(app.getHttpServer()).get('/comunicacao/unread-count').set('Authorization', token(role)).expect(200);
     }
     await request(app.getHttpServer()).get('/comunicacao/messages').expect(401);
   });

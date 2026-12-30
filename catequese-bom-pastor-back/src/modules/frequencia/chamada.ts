@@ -27,6 +27,21 @@ export const ENCONTRO_NAO_CANCELADO = {
   OR: [{ observacoes: null }, { NOT: { observacoes: { startsWith: PREFIXO_CANCELADO } } }],
 } as const;
 
+/**
+ * Separa o motivo do cancelamento e as observações originais gravadas por `cancelarEncontro`
+ * (`[CANCELADO] Motivo: <motivo>. Original: <observações>`). Encontro não cancelado devolve as observações como estão.
+ */
+export function detalhesCancelamento(observacoes?: string | null): {
+  motivoCancelamento: string | null;
+  observacoesOriginais: string | null;
+} {
+  if (!estaCancelado(observacoes)) return { motivoCancelamento: null, observacoesOriginais: observacoes ?? null };
+  const corpo = (observacoes as string).slice(PREFIXO_CANCELADO.length).trim();
+  const partes = corpo.match(/^Motivo:\s*([\s\S]*?)\.\s*Original:\s*([\s\S]*)$/);
+  if (!partes) return { motivoCancelamento: corpo.replace(/^Motivo:\s*/, '') || null, observacoesOriginais: null };
+  return { motivoCancelamento: partes[1].trim() || null, observacoesOriginais: partes[2].trim() || null };
+}
+
 export function estaCancelado(observacoes?: string | null): boolean {
   return typeof observacoes === 'string' && observacoes.startsWith(PREFIXO_CANCELADO);
 }

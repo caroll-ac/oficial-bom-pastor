@@ -63,4 +63,12 @@ export class MatriculaResponseDto {
 
   @ApiProperty({ type: String, format: 'date-time', nullable: true })
   dataSolicitacao: Date | null;
+
+  @ApiProperty({
+    type: String,
+    nullable: true,
+    required: false,
+    description: 'Resultado da última análise da Secretaria (só na listagem)',
+  })
+  ultimaAnaliseSecretaria?: string | null;
 }

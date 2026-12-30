@@ -6,6 +6,7 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table';
+import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { EncontroCatequetico } from '@/hooks/useEncontros';
 import { Edit2, Trash2, Eye } from 'lucide-react';
@@ -68,7 +69,14 @@ export const EncontroTable = ({
                   locale: ptBR,
                 })}
               </TableCell>
-              <TableCell className="font-semibold">{encontro.tema}</TableCell>
+              <TableCell className="font-semibold">
+                {encontro.tema}
+                {encontro.cancelado && (
+                  <Badge variant="destructive" className="ml-2 align-middle">
+                    Cancelado
+                  </Badge>
+                )}
+              </TableCell>
               <TableCell>{encontro.turma?.nome || '-'}</TableCell>
               <TableCell className="text-center">
                 {encontro.totalParticipantes || 0}
@@ -86,7 +94,7 @@ export const EncontroTable = ({
                       <Eye className="w-4 h-4" />
                     </Button>
                   )}
-                  {onEdit && canEdit && (
+                  {onEdit && canEdit && !encontro.cancelado && (
                     <Button
                       size="sm"
                       variant="ghost"
@@ -96,12 +104,12 @@ export const EncontroTable = ({
                       <Edit2 className="w-4 h-4" />
                     </Button>
                   )}
-                  {onDelete && canDelete && (
+                  {onDelete && canDelete && !encontro.cancelado && (
                     <Button
                       size="sm"
                       variant="ghost"
                       onClick={() => onDelete(encontro.id)}
-                      title="Deletar"
+                      title="Cancelar encontro"
                       className="text-red-600 hover:text-red-700 hover:bg-red-50"
                     >
                       <Trash2 className="w-4 h-4" />

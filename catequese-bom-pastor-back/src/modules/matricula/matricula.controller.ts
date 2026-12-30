@@ -30,6 +30,14 @@ export class MatriculaController {
     return this.matriculaService.listarEtapas();
   }
 
+  @Get('secretaria/painel')
+  @Roles(USER_ROLES.ADMINISTRADOR, USER_ROLES.SECRETARIA, USER_ROLES.COORDENADOR)
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'Resumo operacional da Secretaria (matrículas e rematrículas que exigem ação)' })
+  painelSecretaria() {
+    return this.matriculaService.painelSecretaria();
+  }
+
   @Get('matriculas')
   @Roles(USER_ROLES.ADMINISTRADOR, USER_ROLES.SECRETARIA, USER_ROLES.COORDENADOR)
   @ApiBearerAuth()

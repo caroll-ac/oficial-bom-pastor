@@ -75,7 +75,7 @@ export default function Login() {
       if (role === "admin") {
         navigate("/admin");
       } else if (role === "secretaria") {
-        navigate("/secretaria/matriculas");
+        navigate("/secretaria");
       } else if (role === "coordenador") {
         navigate("/coordenador");
       } else if (role === "catequista") {

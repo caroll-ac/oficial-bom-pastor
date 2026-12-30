@@ -19,6 +19,8 @@ export interface FiltrosCatequizandos {
   busca?: string;
   etapaId?: string;
   situacao?: string;
+  /** Situação cadastral do catequizando (ATIVO ou INATIVO), diferente da situação da matrícula. */
+  situacaoCatequizando?: string;
 }
 
 @Injectable()
@@ -118,6 +120,15 @@ export class CatequizandosService {
       filtros.push({ OR: [{ turma: { etapaId } }, { turmaId: null, matricula: { etapaId } }] });
     }
     if (filtrosExtras.situacao) filtros.push({ matricula: { status: filtrosExtras.situacao.slice(0, 40) } });
+    if (filtrosExtras.situacaoCatequizando) {
+      const situacaoCadastral = filtrosExtras.situacaoCatequizando.slice(0, 40);
+      // cadastro sem situação preenchida (legado) conta como ativo
+      filtros.push(
+        situacaoCadastral === 'ATIVO'
+          ? { OR: [{ situacao: 'ATIVO' }, { situacao: null }] }
+          : { situacao: situacaoCadastral },
+      );
+    }
 
     // Responsável só enxerga os próprios filhos: o filtro por responsavelId só vale para os demais perfis.
     if (responsavelId && responsavelId !== 'me' && userRole !== USER_ROLES.RESPONSAVEL) {

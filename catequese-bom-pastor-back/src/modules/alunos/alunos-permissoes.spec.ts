@@ -56,21 +56,37 @@ describe('Permissões da área de catequizandos', () => {
         .set('Authorization', token(perfil))
         .expect(200);
       expect(service.findAll).toHaveBeenLastCalledWith(
-        undefined, undefined, '9', perfil, 10, 20, false, { busca: 'ana', etapaId: '2', situacao: 'APROVADA' }, [perfil],
+        undefined,
+        undefined,
+        '9',
+        perfil,
+        10,
+        20,
+        false,
+        { busca: 'ana', etapaId: '2', situacao: 'APROVADA', situacaoCatequizando: undefined },
+        [perfil],
       );
     }
   });
 
   it('Secretaria e Responsável não alteram turma (403)', async () => {
     for (const perfil of ['SECRETARIA', 'RESPONSAVEL', 'CATEQUISTA']) {
-      await request(app.getHttpServer()).put('/catequizandos/1/turma').set('Authorization', token(perfil)).send({ turmaId: '2' }).expect(403);
+      await request(app.getHttpServer())
+        .put('/catequizandos/1/turma')
+        .set('Authorization', token(perfil))
+        .send({ turmaId: '2' })
+        .expect(403);
     }
     expect(service.updateTurma).not.toHaveBeenCalled();
   });
 
   it('Administrador e Coordenador alteram turma', async () => {
     for (const perfil of ['ADMINISTRADOR', 'COORDENADOR']) {
-      await request(app.getHttpServer()).put('/catequizandos/1/turma').set('Authorization', token(perfil)).send({ turmaId: '2' }).expect(200);
+      await request(app.getHttpServer())
+        .put('/catequizandos/1/turma')
+        .set('Authorization', token(perfil))
+        .send({ turmaId: '2' })
+        .expect(200);
     }
     expect(service.updateTurma).toHaveBeenCalledTimes(2);
   });
@@ -92,7 +108,12 @@ describe('Permissões da área de catequizandos', () => {
   it('desvincular: justificativa ausente, vazia ou campos extras retornam 400', async () => {
     const url = '/catequizandos/1/desvincular-turma';
     const auth = token('COORDENADOR');
-    for (const corpo of [{}, { justificativa: '' }, { justificativa: 'x'.repeat(501) }, { justificativa: 'Motivo válido', turmaId: '2' }]) {
+    for (const corpo of [
+      {},
+      { justificativa: '' },
+      { justificativa: 'x'.repeat(501) },
+      { justificativa: 'Motivo válido', turmaId: '2' },
+    ]) {
       await request(app.getHttpServer()).post(url).set('Authorization', auth).send(corpo).expect(400);
     }
     expect(service.desvincularTurma).not.toHaveBeenCalled();
@@ -103,7 +124,10 @@ describe('Permissões da área de catequizandos', () => {
       await request(app.getHttpServer()).delete('/catequizandos/1').set('Authorization', token(perfil)).expect(403);
     }
     expect(service.remove).not.toHaveBeenCalled();
-    await request(app.getHttpServer()).delete('/catequizandos/1').set('Authorization', token('ADMINISTRADOR')).expect(200);
+    await request(app.getHttpServer())
+      .delete('/catequizandos/1')
+      .set('Authorization', token('ADMINISTRADOR'))
+      .expect(200);
     expect(service.remove).toHaveBeenCalledTimes(1);
   });
 });

@@ -450,7 +450,8 @@ describe('Rematrícula', () => {
         status: 'PENDING',
         observacoes: 'Análise da Secretaria.',
         comprovanteKey: 'pix-privado',
-        catequizando: { nome: 'Ana' },
+        criadoEm: new Date('2026-12-01T10:00:00Z'),
+        catequizando: { nome: 'Ana', turma: { etapa: { nome: 'Crisma' } } },
         responsavel: { usuario: { nome: 'Maria', email: 'maria@example.invalid', telefone: null } },
         documentos: [{ tipo: 'CERTIDAO_NASCIMENTO', fileKey: 'certidao-privada' }],
       },
@@ -458,6 +459,11 @@ describe('Rematrícula', () => {
     prisma.renovacaoDocumento.findMany.mockResolvedValue([]);
     storage.getPrivateFileUrl.mockImplementation(async (key) => `signed:${key}`);
     const [record] = await service.list();
+    expect(record).toMatchObject({
+      criadoEm: new Date('2026-12-01T10:00:00Z'),
+      etapa: 'Crisma',
+      catequizando: { nome: 'Ana' },
+    });
     expect(record.observacoes).toBe('Análise da Secretaria.');
     expect(record.comprovanteUrl).toBe('signed:pix-privado');
     expect(record.documentos).toContainEqual({ tipo: 'CERTIDAO_NASCIMENTO', url: 'signed:certidao-privada' });

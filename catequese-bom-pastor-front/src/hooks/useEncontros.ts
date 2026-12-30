@@ -1,5 +1,7 @@
 import { fetchWithAuth } from '@/lib/api';
+import { mensagemDeErro } from '@/lib/turmasAdmin';
 import { useState } from 'react';
+import type { ChamadaInfo } from '@/components/frequencia/ConfiabilidadeChamada';
 
 export interface EncontroCatequetico {
   id: string;
@@ -28,8 +30,15 @@ export interface EncontroCatequetico {
     catequizandoId: string;
     nomeCatequizando?: string;
     status: string;
+    motivo?: string | null;
   }>;
   totalParticipantes?: number;
+  /** Encontro cancelado: o histórico de frequência é preservado, mas ele não pode mais ser editado. */
+  cancelado?: boolean;
+  /** Só no detalhe de encontro cancelado: motivo informado e observações de antes do cancelamento. */
+  motivoCancelamento?: string | null;
+  observacoesOriginais?: string | null;
+  chamada?: ChamadaInfo;
 }
 
 export interface EncontroStats {
@@ -87,7 +96,7 @@ export const useEncontros = () => {
       });
 
       if (!response.ok) {
-        throw new Error(`Erro: ${response.status}`);
+        throw new Error(await mensagemDeErro(response, 'Não foi possível listar os encontros'));
       }
 
       const data = await response.json();
@@ -112,7 +121,7 @@ export const useEncontros = () => {
       });
 
       if (!response.ok) {
-        throw new Error(`Erro: ${response.status}`);
+        throw new Error(await mensagemDeErro(response, 'Não foi possível carregar o encontro'));
       }
 
       const data = await response.json();
@@ -140,9 +149,7 @@ export const useEncontros = () => {
 
       if (!response.ok) {
         // Mostra o motivo devolvido pela API (ex.: conteúdo não liberado) em vez de só o código HTTP
-        const corpo = await response.json().catch(() => null);
-        const detalhe = Array.isArray(corpo?.message) ? corpo.message.join(' ') : corpo?.message;
-        throw new Error(typeof detalhe === 'string' ? detalhe : `Erro: ${response.status}`);
+        throw new Error(await mensagemDeErro(response, 'Não foi possível criar o encontro'));
       }
 
       const data = await response.json();
@@ -169,7 +176,7 @@ export const useEncontros = () => {
       });
 
       if (!response.ok) {
-        throw new Error(`Erro: ${response.status}`);
+        throw new Error(await mensagemDeErro(response, 'Não foi possível salvar o encontro'));
       }
 
       const data = await response.json();
@@ -197,11 +204,11 @@ export const useEncontros = () => {
       });
 
       if (!response.ok) {
-        throw new Error(`Erro: ${response.status}`);
+        throw new Error(await mensagemDeErro(response, 'Não foi possível cancelar o encontro'));
       }
 
       const data = await response.json();
-      setEncontros(encontros.filter((e) => e.id !== id));
+      setEncontros(encontros.map((e) => (e.id === id ? { ...e, cancelado: true } : e)));
       return data;
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Erro ao cancelar encontro';
@@ -222,7 +229,7 @@ export const useEncontros = () => {
       });
 
       if (!response.ok) {
-        throw new Error(`Erro: ${response.status}`);
+        throw new Error(await mensagemDeErro(response, 'Não foi possível carregar as estatísticas'));
       }
 
       const data = await response.json();

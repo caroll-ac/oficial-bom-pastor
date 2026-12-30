@@ -103,6 +103,16 @@ export class AreaCatequistaController {
   @Get('turmas') turmas(@GetUser('id') id: string) {
     return this.service.turmas(id);
   }
+  @Get('alertas-frequencia') alertasFrequencia(@GetUser('id') id: string) {
+    return this.service.alertasFrequencia(id);
+  }
+  @Get('turmas/:turmaId/catequizandos/:catequizandoId') catequizandoDaTurma(
+    @GetUser('id') id: string,
+    @Param('turmaId') turmaId: string,
+    @Param('catequizandoId') catequizandoId: string,
+  ) {
+    return this.service.catequizandoDaTurma(id, turmaId, catequizandoId);
+  }
   @Get('materiais') materiais(@GetUser('id') id: string) {
     return this.service.materiais(id);
   }

@@ -237,22 +237,25 @@ describe('EncontrosController – permissões por perfil (guards reais)', () => 
   });
   beforeEach(() => jest.clearAllMocks());
 
-  it('criar encontro: catequista, coordenador e administrador podem; responsável, secretaria e anônimo não', async () => {
+  it('criar encontro: só coordenador e administrador; catequista, responsável, secretaria e anônimo não', async () => {
     const http = () => request(app.getHttpServer());
     await http().post('/encontros').send(body).expect(401);
-    for (const perfil of ['RESPONSAVEL', 'SECRETARIA']) {
+    for (const perfil of ['CATEQUISTA', 'RESPONSAVEL', 'SECRETARIA']) {
       await http().post('/encontros').set('Authorization', token(perfil)).send(body).expect(403);
     }
     expect(service.criarEncontro).not.toHaveBeenCalled();
-    for (const perfil of ['CATEQUISTA', 'COORDENADOR', 'ADMINISTRADOR']) {
+    for (const perfil of ['COORDENADOR', 'ADMINISTRADOR']) {
       await http().post('/encontros').set('Authorization', token(perfil)).send(body).expect(201);
       expect(service.criarEncontro).toHaveBeenLastCalledWith('1', perfil, body);
     }
   });
 
-  it('editar e cancelar continuam restritos à coordenação e à administração', async () => {
+  it('editar: catequista, coordenador e administrador; cancelar continua só da coordenação e da administração', async () => {
     const http = () => request(app.getHttpServer());
-    await http().patch('/encontros/1').set('Authorization', token('CATEQUISTA')).send({ tema: 'X' }).expect(403);
+    for (const perfil of ['RESPONSAVEL', 'SECRETARIA']) {
+      await http().patch('/encontros/1').set('Authorization', token(perfil)).send({ tema: 'X' }).expect(403);
+    }
+    await http().patch('/encontros/1').set('Authorization', token('CATEQUISTA')).send({ tema: 'X' }).expect(200);
     await http().delete('/encontros/1').set('Authorization', token('CATEQUISTA')).send({ motivo: 'X' }).expect(403);
     await http().patch('/encontros/1').set('Authorization', token('COORDENADOR')).send({ tema: 'X' }).expect(200);
     await http().delete('/encontros/1').set('Authorization', token('ADMINISTRADOR')).send({ motivo: 'X' }).expect(200);

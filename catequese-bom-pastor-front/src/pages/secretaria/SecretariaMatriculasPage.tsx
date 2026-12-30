@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { FileText } from "lucide-react";
+import { FileText, Search } from "lucide-react";
 import { Link, useLocation } from "react-router-dom";
 import { DashboardShell } from "@/components/layout/DashboardShell";
 import { HistoricoAnalisesSecretaria, type AnaliseSecretaria } from "@/components/matriculas/HistoricoAnalisesSecretaria";
@@ -19,6 +19,8 @@ import { useAuth } from "@/contexts/AuthContext";
 import { useToast } from "@/hooks/use-toast";
 import { api } from "@/lib/api";
 import { statusMatriculaConfig } from "@/lib/matriculaStatus";
+import { FILTROS_MATRICULA, situacaoOperacional, type SituacaoOperacional } from "@/lib/matriculaSecretaria";
+import { EmptyState } from "@/components/layout/PageStates";
 import { API_ROUTES } from "@/lib/routes";
 import { COORDENADOR_NAV_ITEMS, SECRETARIA_NAV_ITEMS } from "@/lib/sidebarNavItems";
 import { cn } from "@/lib/utils";
@@ -44,6 +46,7 @@ interface MatriculaResponse {
   etapa: { id: string; nome: string };
   status: string;
   dataSolicitacao: string | null;
+  ultimaAnaliseSecretaria?: string | null;
 }
 
 // Espelha MatriculaDetalheResponseDto do backend (GET /api/matriculas/:id).
@@ -107,6 +110,11 @@ export default function SecretariaMatriculasPage() {
   const [erro, setErro] = useState<string | null>(null);
   const [busca, setBusca] = useState(() => new URLSearchParams(location.search).get("protocolo") ?? "");
   const [filtroStatus, setFiltroStatus] = useState(TODOS);
+  const [filtroOper, setFiltroOper] = useState<SituacaoOperacional>(() => {
+    const f = new URLSearchParams(location.search).get("filtro");
+    return f && f in FILTROS_MATRICULA ? FILTROS_MATRICULA[f as keyof typeof FILTROS_MATRICULA] : null;
+  });
+  const [ordem, setOrdem] = useState<"prioridade" | "recentes" | "antigas">("prioridade");
   const [selecionada, setSelecionada] = useState<MatriculaResponse | null>(null);
   const [detalhe, setDetalhe] = useState<MatriculaDetalheResponse | null>(null);
   const [carregandoDetalhe, setCarregandoDetalhe] = useState(false);
@@ -270,115 +278,157 @@ export default function SecretariaMatriculasPage() {
     void carregarDetalhe(protocolo);
   }, [carregando, erro, matriculas, location.key, location.search, carregarDetalhe, toast]);
 
+  const operacional = (m: MatriculaResponse) => situacaoOperacional(m.status, m.ultimaAnaliseSecretaria);
   const filtradas = useMemo(() => {
     const termo = busca.trim().toLowerCase();
-    return matriculas.filter((m) => {
-      if (filtroStatus !== TODOS && m.status !== filtroStatus) return false;
-      if (!termo) return true;
-      return [m.protocolo, m.responsavel.nome, m.catequizando.nome].some((v) =>
-        v.toLowerCase().includes(termo),
+    const peso = (m: MatriculaResponse) => {
+      const o = situacaoOperacional(m.status, m.ultimaAnaliseSecretaria);
+      return o === "AGUARDANDO_PARECER" ? 0 : o === "PENDENCIA_DOCUMENTAL" ? 1 : o === "AGUARDANDO_COORDENADOR" ? 2 : 3;
+    };
+    const tempo = (m: MatriculaResponse) => (m.dataSolicitacao ? new Date(m.dataSolicitacao).getTime() : 0);
+    return matriculas
+      .filter((m) => {
+        if (filtroStatus !== TODOS && m.status !== filtroStatus) return false;
+        if (filtroOper && operacional(m) !== filtroOper) return false;
+        if (!termo) return true;
+        return [m.protocolo, m.responsavel.nome, m.catequizando.nome].some((v) => v.toLowerCase().includes(termo));
+      })
+      .sort((x, y) =>
+        ordem === "recentes" ? tempo(y) - tempo(x) : ordem === "antigas" ? tempo(x) - tempo(y) : peso(x) - peso(y) || tempo(x) - tempo(y),
       );
-    });
-  }, [matriculas, busca, filtroStatus]);
+  }, [matriculas, busca, filtroStatus, filtroOper, ordem]);
 
-  const indicadores = [
-    { titulo: "Pendentes", valor: matriculas.filter((m) => m.status === "PENDENTE").length },
-    { titulo: "Pendência documental", valor: matriculas.filter((m) => m.status === "PENDENCIA_DOCUMENTAL").length },
-    { titulo: "Aguardando coordenador", valor: matriculas.filter((m) => m.status === "AGUARDANDO_COORDENADOR").length },
-    { titulo: "Total", valor: matriculas.length },
+  const indicadores: { titulo: string; valor: number; hint: string; filtro: SituacaoOperacional | "TOTAL" }[] = [
+    { titulo: "Aguardando parecer", valor: matriculas.filter((m) => operacional(m) === "AGUARDANDO_PARECER").length, hint: "Sem análise da Secretaria", filtro: "AGUARDANDO_PARECER" },
+    { titulo: "Pendência documental", valor: matriculas.filter((m) => operacional(m) === "PENDENCIA_DOCUMENTAL").length, hint: "Documentação a regularizar", filtro: "PENDENCIA_DOCUMENTAL" },
+    { titulo: "Aguardando Coordenador", valor: matriculas.filter((m) => operacional(m) === "AGUARDANDO_COORDENADOR").length, hint: "Para decisão final", filtro: "AGUARDANDO_COORDENADOR" },
+    { titulo: "Total de solicitações", valor: matriculas.length, hint: "Todas as matrículas", filtro: "TOTAL" },
   ];
+  const abertas = (m: MatriculaResponse) => ["PENDENTE", "AGUARDANDO_COORDENADOR"].includes(m.status);
 
   return (
     <DashboardShell
       items={role === "coordenador" ? COORDENADOR_NAV_ITEMS : SECRETARIA_NAV_ITEMS}
-      title={role === "coordenador" ? "Operações de matrículas" : "Área da Secretaria"}
+      title={role === "coordenador" ? "Operações de matrículas" : "Análise de matrículas"}
       description="Acompanhe matrículas e registre análises documentais. A decisão final é responsabilidade do Coordenador."
     >
           {!carregando && !erro && (
-            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-              {indicadores.map((indicador) => (
-                <Card key={indicador.titulo} variant="elevated">
-                  <CardHeader className="pb-2">
-                    <CardDescription>{indicador.titulo}</CardDescription>
-                    <CardTitle className="font-display text-3xl">{indicador.valor}</CardTitle>
-                  </CardHeader>
-                </Card>
-              ))}
+            <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+              {indicadores.map((i) => {
+                const ativo = i.filtro === "TOTAL" ? filtroOper === null : filtroOper === i.filtro;
+                return (
+                  <button
+                    key={i.titulo}
+                    type="button"
+                    aria-pressed={ativo}
+                    onClick={() => setFiltroOper(i.filtro === "TOTAL" || filtroOper === i.filtro ? null : i.filtro)}
+                    className={cn("rounded-lg border bg-card p-4 text-left transition-colors hover:bg-muted/50 focus:outline-none focus-visible:ring-2 focus-visible:ring-ring", ativo && "border-primary ring-1 ring-primary")}
+                  >
+                    <p className="text-sm text-muted-foreground">{i.titulo}</p>
+                    <p className="mt-1 text-2xl font-bold">{i.valor}</p>
+                    <p className="mt-1 text-xs text-muted-foreground">{i.hint}</p>
+                  </button>
+                );
+              })}
             </div>
           )}
 
-          <Card variant="elevated" className="min-w-0">
-            <CardHeader>
-              <CardTitle>Lista de matrículas</CardTitle>
-              <CardDescription>
-                {carregando ? "Carregando..." : erro ? "Não foi possível carregar a lista." : `${filtradas.length} de ${matriculas.length} matrículas encontradas`}
-              </CardDescription>
-            </CardHeader>
-            <CardContent className="space-y-4">
-              <div className="flex flex-col gap-3 sm:flex-row">
-                <Input
-                  value={busca}
-                  onChange={(e) => setBusca(e.target.value)}
-                  placeholder="Buscar por protocolo, responsável ou catequizando"
-                  aria-label="Buscar matrículas"
-                />
-                <Select value={filtroStatus} onValueChange={setFiltroStatus}>
-                  <SelectTrigger className="sm:w-56" aria-label="Filtrar por status">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value={TODOS}>Todos os status</SelectItem>
-                    {Object.entries(statusMatriculaConfig).map(([valor, { label }]) => (
-                      <SelectItem key={valor} value={valor}>{label}</SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
+          <div className="flex flex-col gap-2 lg:flex-row">
+            <div className="relative flex-1">
+              <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
+              <Input
+                value={busca}
+                onChange={(e) => setBusca(e.target.value)}
+                placeholder="Buscar por protocolo, responsável ou catequizando"
+                aria-label="Buscar matrículas"
+                className="pl-9"
+              />
+            </div>
+            <Select value={filtroStatus} onValueChange={setFiltroStatus}>
+              <SelectTrigger className="lg:w-56" aria-label="Filtrar por status">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value={TODOS}>Todos os status</SelectItem>
+                {Object.entries(statusMatriculaConfig).map(([valor, { label }]) => (
+                  <SelectItem key={valor} value={valor}>{label}</SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            <Select value={ordem} onValueChange={(v) => setOrdem(v as typeof ordem)}>
+              <SelectTrigger className="lg:w-52" aria-label="Ordenar por">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="prioridade">Prioridade da Secretaria</SelectItem>
+                <SelectItem value="recentes">Mais recentes</SelectItem>
+                <SelectItem value="antigas">Mais antigas</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
 
-              {erro && (
-                <div role="alert" className="flex flex-col gap-2 rounded-md border border-red-300 bg-red-50 p-3 text-sm text-red-900 sm:flex-row sm:items-center sm:justify-between">
-                  <span>{erro}</span>
-                  <Button size="sm" variant="outline" onClick={carregar}>Tentar novamente</Button>
-                </div>
-              )}
+          {erro && (
+            <div role="alert" className="flex flex-col gap-2 rounded-md border border-red-300 bg-red-50 p-3 text-sm text-red-900 sm:flex-row sm:items-center sm:justify-between">
+              <span>{erro}</span>
+              <Button size="sm" variant="outline" onClick={carregar}>Tentar novamente</Button>
+            </div>
+          )}
 
-              <Table className="min-w-[760px]">
-                <TableHeader>
-                  <TableRow>
-                    <TableHead>Protocolo</TableHead>
-                    <TableHead>Responsável</TableHead>
-                    <TableHead>Catequizando</TableHead>
-                    <TableHead>Etapa</TableHead>
-                    <TableHead>Data</TableHead>
-                    <TableHead>Status</TableHead>
-                    <TableHead className="text-right">Ações</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {!carregando && !erro && filtradas.length === 0 && (
+          {carregando ? (
+            <p role="status" className="py-8 text-center text-sm text-muted-foreground">Carregando matrículas...</p>
+          ) : !erro && filtradas.length === 0 ? (
+            <EmptyState
+              icon={Search}
+              title={matriculas.length === 0 ? "Nenhuma matrícula registrada" : "Nenhuma matrícula encontrada"}
+              description={matriculas.length === 0 ? "As solicitações de matrícula aparecem aqui." : "Ajuste a busca ou os filtros."}
+            />
+          ) : (
+            !erro && (
+              <div className="overflow-x-auto rounded-md border bg-card">
+                <p className="border-b px-4 py-2 text-xs text-muted-foreground">{filtradas.length} de {matriculas.length} matrículas</p>
+                <Table className="min-w-[760px]">
+                  <TableHeader>
                     <TableRow>
-                      <TableCell colSpan={7} className="text-center text-muted-foreground">
-                        Nenhuma matrícula encontrada.
-                      </TableCell>
+                      <TableHead>Protocolo</TableHead>
+                      <TableHead>Catequizando</TableHead>
+                      <TableHead>Responsável</TableHead>
+                      <TableHead>Etapa</TableHead>
+                      <TableHead>Data</TableHead>
+                      <TableHead>Situação</TableHead>
+                      <TableHead className="text-right">Ação</TableHead>
                     </TableRow>
-                  )}
-                  {filtradas.map((m) => (
-                    <TableRow key={m.protocolo}>
-                      <TableCell className="whitespace-nowrap font-medium">{m.protocolo}</TableCell>
-                      <TableCell className="whitespace-nowrap">{m.responsavel.nome}</TableCell>
-                      <TableCell className="whitespace-nowrap">{m.catequizando.nome}</TableCell>
-                      <TableCell className="whitespace-nowrap">{m.etapa.nome}</TableCell>
-                      <TableCell className="whitespace-nowrap">{formatarData(m.dataSolicitacao)}</TableCell>
-                      <TableCell><MatriculaStatusBadge status={m.status} /></TableCell>
-                      <TableCell className="text-right">
-                        <Button size="sm" variant="outline" onClick={() => abrir(m)}>Visualizar</Button>
-                      </TableCell>
-                    </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
-            </CardContent>
-          </Card>
+                  </TableHeader>
+                  <TableBody>
+                    {filtradas.map((m) => {
+                      const oper = operacional(m);
+                      const precisaAcao = oper === "AGUARDANDO_PARECER" || oper === "PENDENCIA_DOCUMENTAL";
+                      return (
+                        <TableRow key={m.protocolo} className={cn(precisaAcao && "bg-amber-50/50")}>
+                          <TableCell className="whitespace-nowrap font-medium">{m.protocolo}</TableCell>
+                          <TableCell className="whitespace-nowrap">{m.catequizando.nome}</TableCell>
+                          <TableCell className="whitespace-nowrap">{m.responsavel.nome}</TableCell>
+                          <TableCell className="whitespace-nowrap">{m.etapa.nome}</TableCell>
+                          <TableCell className="whitespace-nowrap">{formatarData(m.dataSolicitacao)}</TableCell>
+                          <TableCell>
+                            <div className="flex flex-col items-start gap-1">
+                              <MatriculaStatusBadge status={m.status} />
+                              {oper === "AGUARDANDO_PARECER" && <span className="text-xs font-medium text-amber-700">Aguardando parecer</span>}
+                              {oper === "PENDENCIA_DOCUMENTAL" && m.status !== "PENDENCIA_DOCUMENTAL" && <span className="text-xs font-medium text-amber-700">Pendência apontada</span>}
+                            </div>
+                          </TableCell>
+                          <TableCell className="text-right">
+                            <Button size="sm" variant={precisaAcao && podeOperar && abertas(m) ? "default" : "outline"} onClick={() => abrir(m)}>
+                              {podeOperar && abertas(m) ? "Analisar" : "Visualizar"}
+                            </Button>
+                          </TableCell>
+                        </TableRow>
+                      );
+                    })}
+                  </TableBody>
+                </Table>
+              </div>
+            )
+          )}
       <Dialog open={!!selecionada} onOpenChange={(aberto) => !aberto && fechar()}>
         <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-2xl">
           {selecionada && (
@@ -411,6 +461,17 @@ export default function SecretariaMatriculasPage() {
               {detalhe && (
                 <>
                   <section className="space-y-2">
+                    <h3 className="font-display font-semibold">Dados do Catequizando</h3>
+                    <dl className="grid gap-3 sm:grid-cols-2">
+                      <Dado label="Nome" valor={detalhe.catequizando.nome} />
+                      <Dado label="Nascimento" valor={formatarData(detalhe.catequizando.dataNascimento)} />
+                      <Dado label="Etapa" valor={detalhe.etapa.nome} />
+                      <Dado label="Telefone de emergência" valor={detalhe.catequizando.telefoneEmergencia} />
+                      <div className="sm:col-span-2"><Dado label="Endereço" valor={detalhe.catequizando.endereco} /></div>
+                    </dl>
+                  </section>
+
+                  <section className="space-y-2">
                     <h3 className="font-display font-semibold">Dados do Responsável</h3>
                     <dl className="grid gap-3 sm:grid-cols-2">
                       <Dado label="Nome" valor={detalhe.responsavel.nome} />
@@ -419,17 +480,6 @@ export default function SecretariaMatriculasPage() {
                       <Dado label="Telefone" valor={detalhe.responsavel.telefone} />
                       <Dado label="WhatsApp" valor={detalhe.responsavel.whatsapp} />
                       <Dado label="E-mail" valor={detalhe.responsavel.email} />
-                    </dl>
-                  </section>
-
-                  <section className="space-y-2">
-                    <h3 className="font-display font-semibold">Dados do Catequizando</h3>
-                    <dl className="grid gap-3 sm:grid-cols-2">
-                      <Dado label="Nome" valor={detalhe.catequizando.nome} />
-                      <Dado label="Nascimento" valor={formatarData(detalhe.catequizando.dataNascimento)} />
-                      <Dado label="Etapa" valor={detalhe.etapa.nome} />
-                      <Dado label="Telefone de emergência" valor={detalhe.catequizando.telefoneEmergencia} />
-                      <div className="sm:col-span-2"><Dado label="Endereço" valor={detalhe.catequizando.endereco} /></div>
                     </dl>
                   </section>
 

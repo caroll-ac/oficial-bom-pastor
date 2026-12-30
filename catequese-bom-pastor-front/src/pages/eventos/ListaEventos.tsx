@@ -70,7 +70,7 @@ export default function ListaEventos() {
   const proximos = eventos.filter((e) => new Date(e.dataEvento).getTime() >= Date.now()).length;
 
   return (
-    <DashboardShell title="Cronograma e eventos" description="Consulte, crie e edite os eventos da catequese.">
+    <DashboardShell title="Eventos" description="Consulte, crie e edite os eventos da catequese.">
       <div className="space-y-4">
         {state?.aviso && <SuccessState message={state.aviso} />}
         <div className="grid gap-3 sm:grid-cols-3">

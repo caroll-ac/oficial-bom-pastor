@@ -338,18 +338,18 @@ describe('Perfis, turmas, encontros e frequência (banco de e2e)', () => {
     const corpo = (turmaId: bigint, conteudoId: bigint) => ({
       turmaId: turmaId.toString(),
       conteudoId: conteudoId.toString(),
-      data: '2026-06-01T10:00:00.000Z',
+      // Depois dos vínculos criados no beforeAll: a chamada espera quem estava na turma NA DATA do encontro.
+      data: new Date(Date.now() + 3600 * 1000).toISOString(),
       tema: 'Encontro E2E',
     });
 
-    it('catequista cria encontro só na própria turma e com conteúdo liberado; nada é pré-preenchido', async () => {
-      await post('cat', '/api/encontros', corpo(turma1b, conteudo)).expect(403);
-      await post('cat', '/api/encontros', corpo(turma1, conteudoNaoLiberado)).expect(403);
+    it('só a coordenação cria encontro (catequista recebe 403); nada é pré-preenchido', async () => {
+      await post('cat', '/api/encontros', corpo(turma1, conteudo)).expect(403);
       await post('cat2', '/api/encontros', corpo(turma1, conteudo)).expect(403);
       await post('respA', '/api/encontros', corpo(turma1, conteudo)).expect(403);
       await post('respA', '/api/encontros', { ...corpo(turma1, conteudo), turmaId: 'abc' }).expect(403);
 
-      const r = await post('cat', '/api/encontros', corpo(turma1, conteudo)).expect(201);
+      const r = await post('coord', '/api/encontros', corpo(turma1, conteudo)).expect(201);
       encontroNovo = BigInt(r.body.id);
       idsCriados.encontros.push(encontroNovo);
       expect(r.body.chamada.situacao).toBe('PENDENTE');
@@ -386,7 +386,7 @@ describe('Perfis, turmas, encontros e frequência (banco de e2e)', () => {
         presencas: [
           { catequizandoId: c1.toString(), status: 'PRESENTE' },
           { catequizandoId: c2.toString(), status: 'AUSENTE' },
-          { catequizandoId: c3.toString(), status: 'JUSTIFICADO' },
+          { catequizandoId: c3.toString(), status: 'JUSTIFICADO', motivo: 'Doença' },
         ],
       }).expect(201);
       expect(concluida.body.chamada.situacao).toBe('CONCLUIDA');
@@ -445,7 +445,10 @@ describe('Perfis, turmas, encontros e frequência (banco de e2e)', () => {
         ausentes: 1,
         justificados: 1,
         percentualPresenca: 50,
-        chamadas: { pendentes: 0, parciais: 1, concluidas: 1 },
+        // O encontro antigo (2026-01-10) é anterior aos vínculos: ninguém era esperado na data e o registro de c1 fica
+        // fora do vínculo. Ele não é chamada a fazer, mas aparece em NECESSITA_REVISAO (nada é escondido).
+        chamadas: { pendentes: 0, parciais: 0, concluidas: 1 },
+        confiabilidade: { confirmadas: 1, legadas: 0, necessitamRevisao: 1 },
       });
 
       const registroC2 = await prisma.frequencia.findFirstOrThrow({

@@ -39,6 +39,87 @@ export class MatriculaService {
     return etapas.map((etapa) => ({ ...etapa, id: etapa.id.toString() }));
   }
 
+  /**
+   * Resumo operacional da Secretaria (só contagens e filas curtas, sem dados pessoais além dos nomes exibidos na fila).
+   * Aguardando parecer = PENDENTE sem análise da Secretaria; pendência documental = status PENDENCIA_DOCUMENTAL ou
+   * última análise da Secretaria PENDENCIA_DOCUMENTAL em matrícula ainda aberta. Matrículas decididas não entram nas filas.
+   */
+  async painelSecretaria() {
+    const ABERTAS = ['PENDENTE', 'AGUARDANDO_COORDENADOR', 'PENDENCIA_DOCUMENTAL'];
+    const [matriculas, renovacoesPendentes, renovacoes] = await Promise.all([
+      this.prisma.matricula.findMany({
+        where: { status: { in: ABERTAS } },
+        select: {
+          id: true,
+          status: true,
+          dataSolicitacao: true,
+          catequizandoNome: true,
+          decisoes: {
+            where: { etapa: 'SECRETARIA' },
+            orderBy: [{ decididoEm: 'desc' }, { id: 'desc' }],
+            take: 1,
+            select: { resultado: true },
+          },
+        },
+        orderBy: [{ dataSolicitacao: 'asc' }, { id: 'asc' }],
+      }),
+      this.prisma.renovacao.count({ where: { status: 'PENDING' } }),
+      this.prisma.renovacao.findMany({
+        where: { status: 'PENDING' },
+        select: {
+          id: true,
+          ano: true,
+          criadoEm: true,
+          catequizando: { select: { nome: true } },
+          responsavel: { select: { usuario: { select: { nome: true } } } },
+        },
+        orderBy: [{ criadoEm: 'asc' }, { id: 'asc' }],
+        take: 5,
+      }),
+    ]);
+
+    const itens = matriculas.map((m) => {
+      const analise = m.decisoes[0]?.resultado ?? null;
+      const pendenciaDocumental =
+        m.status === 'PENDENCIA_DOCUMENTAL' ||
+        (m.status !== 'AGUARDANDO_COORDENADOR' && analise === 'PENDENCIA_DOCUMENTAL');
+      const aguardandoParecer = m.status === 'PENDENTE' && analise === null;
+      return {
+        protocolo: m.id.toString(),
+        catequizando: m.catequizandoNome,
+        dataSolicitacao: m.dataSolicitacao,
+        status: m.status,
+        situacao: pendenciaDocumental ? 'PENDENCIA_DOCUMENTAL' : aguardandoParecer ? 'AGUARDANDO_PARECER' : null,
+        aguardandoCoordenador: m.status === 'AGUARDANDO_COORDENADOR',
+      };
+    });
+    const fila = itens.filter((i) => i.situacao !== null);
+    return {
+      matriculas: {
+        aguardandoParecer: itens.filter((i) => i.situacao === 'AGUARDANDO_PARECER').length,
+        pendenciaDocumental: itens.filter((i) => i.situacao === 'PENDENCIA_DOCUMENTAL').length,
+        aguardandoCoordenador: itens.filter((i) => i.aguardandoCoordenador).length,
+        fila: fila.slice(0, 5).map(({ protocolo, catequizando, dataSolicitacao, status, situacao }) => ({
+          protocolo,
+          catequizando,
+          dataSolicitacao,
+          status,
+          situacao,
+        })),
+      },
+      renovacoes: {
+        pendentes: renovacoesPendentes,
+        fila: renovacoes.map((r) => ({
+          id: r.id.toString(),
+          ano: r.ano,
+          criadoEm: r.criadoEm,
+          catequizando: r.catequizando.nome,
+          responsavel: r.responsavel.usuario.nome,
+        })),
+      },
+    };
+  }
+
   async listar(): Promise<MatriculaResponseDto[]> {
     const matriculas = await this.prisma.matricula.findMany({
       select: {
@@ -62,12 +143,19 @@ export class MatriculaService {
             nome: true,
           },
         },
+        decisoes: {
+          where: { etapa: 'SECRETARIA' },
+          orderBy: [{ decididoEm: 'desc' }, { id: 'desc' }],
+          take: 1,
+          select: { resultado: true },
+        },
       },
       orderBy: [{ dataSolicitacao: 'desc' }, { id: 'desc' }],
     });
 
     return matriculas.map((matricula) => ({
       protocolo: matricula.id.toString(),
+      ultimaAnaliseSecretaria: matricula.decisoes[0]?.resultado ?? null,
       responsavel: {
         nome: matricula.responsavelNome,
         cpf: matricula.responsavelCpf,

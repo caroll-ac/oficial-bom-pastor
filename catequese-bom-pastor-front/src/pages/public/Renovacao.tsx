@@ -19,7 +19,9 @@ type Renewal = {
   id: string; catequizandoId: string; ano: number; status: string; observacoes: string | null;
   mensagens?: { id: string; tipo: string; texto: string; criadoEm: string }[];
 };
-type AdminRenewal = Renewal & {
+export type AdminRenewal = Renewal & {
+  criadoEm?: string;
+  etapa?: string | null;
   catequizando: { nome: string };
   responsavel: { nome: string; email: string; telefone: string | null };
   comprovanteUrl: string;
@@ -36,19 +38,19 @@ const labels: Record<DocumentField, string> = {
   comprovanteEndereco: "Comprovante de endereço",
   certidaoNascimento: "Certidão de nascimento",
 };
-const documentLabels: Record<string, string> = {
+export const documentLabels: Record<string, string> = {
   CERTIFICADO_BATISMO: labels.certificadoBatismo,
   COMPROVANTE_ENDERECO: labels.comprovanteEndereco,
   CERTIDAO_NASCIMENTO: labels.certidaoNascimento,
 };
-const statusLabels: Record<string, string> = { PENDING: "Aguardando decisão", APPROVED: "Aprovada", REJECTED: "Rejeitada" };
+export const statusLabels: Record<string, string> = { PENDING: "Aguardando decisão", APPROVED: "Aprovada", REJECTED: "Rejeitada" };
 const periodoSchema = z.object({ dataLiberacao: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable(), aberta: z.boolean() })
   .refine((periodo) => !periodo.aberta || periodo.dataLiberacao !== null);
-type Periodo = z.infer<typeof periodoSchema>;
+export type Periodo = z.infer<typeof periodoSchema>;
 
 const formatarData = (data: string) => data.split("-").reverse().join("/");
 
-async function carregarPeriodo(): Promise<Periodo> {
+export async function carregarPeriodo(): Promise<Periodo> {
   const response = await api.get(API_ROUTES.renovacoesPeriodo);
   if (!response.ok) throw new Error(await errorMessage(response));
   const result = periodoSchema.safeParse(await response.json());
@@ -56,7 +58,7 @@ async function carregarPeriodo(): Promise<Periodo> {
   return result.data;
 }
 
-function mensagemPeriodo(periodo: Periodo) {
+export function mensagemPeriodo(periodo: Periodo) {
   if (periodo.aberta && periodo.dataLiberacao) return `Rematrícula aberta desde ${formatarData(periodo.dataLiberacao)}.`;
   if (periodo.dataLiberacao) return `Rematrícula fechada. Abertura prevista para ${formatarData(periodo.dataLiberacao)}.`;
   return "Rematrícula fechada. A data de abertura ainda não foi definida.";
@@ -309,7 +311,7 @@ export function RenovacaoSecretaria() {
   </DashboardShell>;
 }
 
-function OperacoesRematricula({ renovacao, aoSalvar }: {
+export function OperacoesRematricula({ renovacao, aoSalvar }: {
   renovacao: AdminRenewal;
   aoSalvar: () => Promise<void>;
 }) {

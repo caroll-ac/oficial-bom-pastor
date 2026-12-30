@@ -5,12 +5,10 @@ import { PrismaService } from '../../common/prisma/prisma.service';
 import { DocumentUpload, validateDocumentUpload } from '../../common/storage/document-upload';
 import { S3StorageService } from '../../common/storage/s3-storage.service';
 import { filtroConteudoAcessivel } from '../conteudos/acesso-conteudo';
-import {
-  ERRO_CONTEUDO_INCOMPATIVEL,
-  ERRO_CONTEUDO_NAO_LIBERADO,
-  EncontrosService,
-} from '../encontros/encontros.service';
+import { ERRO_CATEQUISTA_NAO_CRIA, EncontrosService } from '../encontros/encontros.service';
 import { StatusFrequencia } from '../frequencia/dto/frequencia.dto';
+import { avaliarFrequencia, carregarConfiguracaoFrequencia } from '../frequencia/alerta-frequencia';
+import { PREFIXO_CANCELADO } from '../frequencia/chamada';
 import { FrequenciaService } from '../frequencia/frequencia.service';
 import { VinculoTurmaService } from '../vinculos-turma/vinculo-turma.service';
 
@@ -25,6 +23,9 @@ type EventoInput = {
 type EventoAdminInput = Omit<EventoInput, 'turmaId'> & { turmaId?: string };
 type EncontroInput = { turmaId: string; conteudoId: string; data: string; tema?: string; observacoes?: string };
 type Presenca = { catequizandoId: string; status: 'PRESENTE' | 'AUSENTE' };
+
+/** Pontos percentuais acima do limite em que o catequizando já aparece como "perto do limite". */
+export const MARGEM_PROXIMO_LIMITE = 10;
 
 @Injectable()
 export class AreaCatequistaService {
@@ -65,17 +66,138 @@ export class AreaCatequistaService {
         ativa: true,
         etapa: { select: { nome: true } },
         catequizandos: {
-          select: { id: true, nome: true, dataNascimento: true, telefoneEmergencia: true, situacao: true },
+          // O telefone de emergência não vai na listagem: só no detalhe (`catequizandoDaTurma`).
+          select: { id: true, nome: true, dataNascimento: true, situacao: true },
           orderBy: { nome: 'asc' },
         },
       },
       orderBy: [{ ano: 'desc' }, { nome: 'asc' }],
     });
-    return turmas.map((turma) => ({
-      ...turma,
-      id: turma.id.toString(),
-      catequizandos: turma.catequizandos.map((crianca) => ({ ...crianca, id: crianca.id.toString() })),
-    }));
+    // Encontros não cancelados de todas as turmas em uma consulta: servem ao próximo encontro e à frequência média.
+    const encontros = turmas.length
+      ? await this.prisma.encontroCatequetico.findMany({
+          where: {
+            turmaId: { in: turmas.map((t) => t.id) },
+            AND: [{ OR: [{ observacoes: null }, { NOT: { observacoes: { startsWith: PREFIXO_CANCELADO } } }] }],
+          },
+          select: { id: true, turmaId: true, data: true, tema: true },
+          orderBy: { data: 'asc' },
+        })
+      : [];
+    const agora = Date.now();
+    const proximoPorTurma = new Map<string, (typeof encontros)[number]>();
+    const turmaDoEncontro = new Map<string, string>();
+    for (const e of encontros) {
+      turmaDoEncontro.set(e.id.toString(), e.turmaId.toString());
+      if (e.data.getTime() >= agora && !proximoPorTurma.has(e.turmaId.toString()))
+        proximoPorTurma.set(e.turmaId.toString(), e);
+    }
+    // Frequência média = presentes ÷ chamadas registradas (mesma fórmula das estatísticas da turma)
+    const grupos = encontros.length
+      ? await this.prisma.frequencia.groupBy({
+          by: ['encontroId', 'status'],
+          where: { encontroId: { in: encontros.map((e) => e.id) } },
+          _count: { _all: true },
+        })
+      : [];
+    const somas = new Map<string, { presentes: number; total: number }>();
+    for (const g of grupos) {
+      const turma = turmaDoEncontro.get(g.encontroId.toString());
+      if (!turma) continue;
+      const soma = somas.get(turma) ?? { presentes: 0, total: 0 };
+      soma.total += g._count._all;
+      if (g.status === StatusFrequencia.PRESENTE) soma.presentes += g._count._all;
+      somas.set(turma, soma);
+    }
+    return turmas.map((turma) => {
+      const proximo = proximoPorTurma.get(turma.id.toString());
+      const soma = somas.get(turma.id.toString());
+      return {
+        ...turma,
+        id: turma.id.toString(),
+        catequizandos: turma.catequizandos.map((crianca) => ({ ...crianca, id: crianca.id.toString() })),
+        proximoEncontro: proximo ? { id: proximo.id.toString(), data: proximo.data, tema: proximo.tema } : null,
+        frequenciaMedia: soma?.total ? Math.round((soma.presentes / soma.total) * 100) : null,
+      };
+    });
+  }
+
+  /** Detalhe de um catequizando da turma do catequista (inclui o telefone de emergência, que a listagem omite). */
+  /**
+   * Catequizandos atuais das turmas do catequista com frequência abaixo ou perto do limite configurado pelo Administrador.
+   * Mesma fórmula do acompanhamento da coordenação (presentes ÷ registros, encontros cancelados fora), só das turmas vinculadas.
+   */
+  async alertasFrequencia(usuario: string) {
+    const turmas = await this.prisma.turma.findMany({
+      where: this.turmaVinculada(this.id(usuario)),
+      select: { id: true, nome: true },
+    });
+    const { limitePercentual, minimoRegistros } = await carregarConfiguracaoFrequencia(this.prisma);
+    const base = { limitePercentual, minimoRegistros, margem: MARGEM_PROXIMO_LIMITE };
+    if (!turmas.length) return { ...base, abaixo: 0, proximos: 0, itens: [] };
+    const ids = turmas.map((t) => t.id);
+    const nomeTurma = new Map(turmas.map((t) => [t.id.toString(), t.nome]));
+    const naoCancelados = { OR: [{ observacoes: null }, { NOT: { observacoes: { startsWith: PREFIXO_CANCELADO } } }] };
+    const [grupos, alunos] = await Promise.all([
+      this.prisma.frequencia.groupBy({
+        by: ['catequizandoId', 'status'],
+        where: { encontro: { turmaId: { in: ids }, ...naoCancelados }, catequizando: { turmaId: { in: ids } } },
+        _count: { _all: true },
+      }),
+      this.prisma.catequizando.findMany({
+        where: { turmaId: { in: ids } },
+        select: { id: true, nome: true, turmaId: true },
+      }),
+    ]);
+    const soma = new Map<string, { presentes: number; total: number }>();
+    for (const g of grupos) {
+      const chave = g.catequizandoId.toString();
+      const atual = soma.get(chave) ?? { presentes: 0, total: 0 };
+      atual.total += g._count._all;
+      if (g.status === StatusFrequencia.PRESENTE) atual.presentes += g._count._all;
+      soma.set(chave, atual);
+    }
+    const itens = alunos
+      .map((a) => {
+        const c = soma.get(a.id.toString()) ?? { presentes: 0, total: 0 };
+        const { percentualPresenca, abaixoDoLimite } = avaliarFrequencia(
+          c.presentes,
+          c.total,
+          limitePercentual,
+          minimoRegistros,
+        );
+        const proximo =
+          !abaixoDoLimite &&
+          c.total >= minimoRegistros &&
+          percentualPresenca < limitePercentual + MARGEM_PROXIMO_LIMITE;
+        return {
+          catequizandoId: a.id.toString(),
+          nome: a.nome,
+          turmaId: a.turmaId!.toString(),
+          turmaNome: nomeTurma.get(a.turmaId!.toString()) ?? '',
+          percentualPresenca,
+          registros: c.total,
+          faltas: c.total - c.presentes,
+          situacao: abaixoDoLimite ? ('ABAIXO' as const) : proximo ? ('PROXIMO' as const) : null,
+        };
+      })
+      .filter((x) => x.situacao)
+      .sort((x, y) => x.percentualPresenca - y.percentualPresenca || x.nome.localeCompare(y.nome, 'pt-BR'));
+    return {
+      ...base,
+      abaixo: itens.filter((i) => i.situacao === 'ABAIXO').length,
+      proximos: itens.filter((i) => i.situacao === 'PROXIMO').length,
+      itens,
+    };
+  }
+
+  async catequizandoDaTurma(usuario: string, turmaId: string, catequizandoId: string) {
+    const aluno = await this.prisma.catequizando.findFirst({
+      where: { id: this.id(catequizandoId), turmaId: this.id(turmaId), turma: this.turmaVinculada(this.id(usuario)) },
+      select: { id: true, nome: true, dataNascimento: true, telefoneEmergencia: true, situacao: true },
+    });
+    if (!aluno) throw new NotFoundException('Catequizando não encontrado nesta turma.');
+    return { ...aluno, id: aluno.id.toString() };
   }
 
   async materiais(usuario: string) {
@@ -632,27 +754,10 @@ export class AreaCatequistaService {
   // As regras de criação de encontro e de registro de chamada vivem nos serviços centrais.
   // Aqui só se preserva o contrato desta rota: corpo, resposta e 404 para recursos sem vínculo.
   async criarEncontro(usuario: string, dto: EncontroInput) {
-    try {
-      const encontro = await this.encontrosService.criarEncontro(usuario, USER_ROLES.CATEQUISTA, {
-        turmaId: dto.turmaId,
-        conteudoId: dto.conteudoId,
-        data: dto.data,
-        tema: dto.tema?.trim() ?? '',
-        observacoes: dto.observacoes,
-      });
-      return { id: encontro.id };
-    } catch (error) {
-      if (error instanceof ForbiddenException) {
-        throw new NotFoundException(
-          error.message === ERRO_CONTEUDO_NAO_LIBERADO
-            ? 'Conteúdo não liberado.'
-            : error.message === ERRO_CONTEUDO_INCOMPATIVEL
-              ? ERRO_CONTEUDO_INCOMPATIVEL
-              : 'Turma não encontrada.',
-        );
-      }
-      throw error;
-    }
+    // Só a coordenação cria encontros; esta rota é mantida apenas para devolver a recusa de forma explícita.
+    void usuario;
+    void dto;
+    throw new ForbiddenException(ERRO_CATEQUISTA_NAO_CRIA);
   }
 
   async salvarFrequencia(usuario: string, encontro: string, presencas: Presenca[]) {

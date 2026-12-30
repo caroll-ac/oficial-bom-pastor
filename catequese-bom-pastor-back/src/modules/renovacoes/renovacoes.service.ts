@@ -222,7 +222,7 @@ export class RenovacoesService {
   async list() {
     const records = await this.prisma.renovacao.findMany({
       include: {
-        catequizando: { select: { nome: true } },
+        catequizando: { select: { nome: true, turma: { select: { etapa: { select: { nome: true } } } } } },
         responsavel: { include: { usuario: { select: { nome: true, email: true, telefone: true } } } },
         documentos: true,
       },
@@ -239,8 +239,10 @@ export class RenovacoesService {
           catequizandoId: record.catequizandoId.toString(),
           ano: record.ano,
           status: record.status,
+          criadoEm: record.criadoEm,
+          etapa: record.catequizando.turma?.etapa?.nome ?? null,
           observacoes: record.observacoes,
-          catequizando: record.catequizando,
+          catequizando: { nome: record.catequizando.nome },
           responsavel: record.responsavel.usuario,
           comprovanteUrl: await this.storage.getPrivateFileUrl(record.comprovanteKey),
           documentos: await Promise.all(

@@ -65,9 +65,14 @@ describe('CatequizandosService – turma e escopo por perfil', () => {
       });
       const fim = prisma.catequizandoTurmaVinculo.updateMany.mock.calls[0][0].data.fimEm as Date;
       const novo = prisma.catequizandoTurmaVinculo.create.mock.calls[0][0].data;
-      expect(novo).toEqual(expect.objectContaining({ catequizandoId: 5n, turmaId: 2n, origem: 'REMANEJAMENTO', usuarioInicioId: 1n }));
+      expect(novo).toEqual(
+        expect.objectContaining({ catequizandoId: 5n, turmaId: 2n, origem: 'REMANEJAMENTO', usuarioInicioId: 1n }),
+      );
       expect(novo.inicioEm).toEqual(fim);
-      expect(prisma.catequizando.updateMany).toHaveBeenCalledWith({ where: { id: 5n, turmaId: 1n }, data: { turmaId: 2n } });
+      expect(prisma.catequizando.updateMany).toHaveBeenCalledWith({
+        where: { id: 5n, turmaId: 1n },
+        data: { turmaId: 2n },
+      });
     });
 
     it('não toca nas frequências históricas ao transferir', async () => {
@@ -87,7 +92,10 @@ describe('CatequizandosService – turma e escopo por perfil', () => {
       prisma.catequizando.findFirst.mockResolvedValue(filho());
       prisma.catequizandoTurmaVinculo.findFirst.mockResolvedValue(null);
       await service.updateTurma('5', '2', '1', USER_ROLES.COORDENADOR);
-      expect(prisma.catequizando.updateMany).toHaveBeenCalledWith({ where: { id: 5n, turmaId: null }, data: { turmaId: 2n } });
+      expect(prisma.catequizando.updateMany).toHaveBeenCalledWith({
+        where: { id: 5n, turmaId: null },
+        data: { turmaId: 2n },
+      });
       expect(prisma.catequizandoTurmaVinculo.create.mock.calls[0][0].data).toEqual(
         expect.objectContaining({ catequizandoId: 5n, turmaId: 2n, origem: 'ATRIBUICAO', usuarioInicioId: 1n }),
       );
@@ -169,11 +177,13 @@ describe('CatequizandosService – turma e escopo por perfil', () => {
         busca: ' Ana ',
         etapaId: '3',
         situacao: 'APROVADA',
+        situacaoCatequizando: 'ATIVO',
       });
       const and = prisma.catequizando.findMany.mock.calls[0][0].where.AND;
       expect(and).toContainEqual({ nome: { contains: 'Ana', mode: 'insensitive' } });
       expect(and).toContainEqual({ OR: [{ turma: { etapaId: 3n } }, { turmaId: null, matricula: { etapaId: 3n } }] });
       expect(and).toContainEqual({ matricula: { status: 'APROVADA' } });
+      expect(and).toContainEqual({ OR: [{ situacao: 'ATIVO' }, { situacao: null }] });
     });
 
     it('responsável continua restrito aos próprios filhos mesmo com filtros', async () => {
@@ -192,7 +202,9 @@ describe('CatequizandosService – turma e escopo por perfil', () => {
     });
 
     it('expõe a situação da matrícula na listagem', async () => {
-      prisma.catequizando.findMany.mockResolvedValue([filho({ matricula: { id: 4n, status: 'PENDENTE', etapa: { id: 1n, nome: 'E1' } } })]);
+      prisma.catequizando.findMany.mockResolvedValue([
+        filho({ matricula: { id: 4n, status: 'PENDENTE', etapa: { id: 1n, nome: 'E1' } } }),
+      ]);
       prisma.catequizando.count.mockResolvedValue(1);
       const r = await service.findAll(undefined, undefined, '1', USER_ROLES.COORDENADOR);
       expect(r.catequizandos[0].situacaoMatricula).toBe('PENDENTE');

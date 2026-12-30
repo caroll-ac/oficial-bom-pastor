@@ -10,6 +10,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { FrequenciaTable, FrequenciaStats, FrequenciaFilters } from "@/components/frequencia";
 import { CorrigirFrequenciaDialog, type RegistroCorrecao, type StatusFrequencia } from "@/components/frequencia/CorrigirFrequenciaDialog";
 import { useFrequencia } from "@/hooks/useFrequencia";
+import { AlertTriangle } from "lucide-react";
 import { fetchWithAuth } from "@/lib/api";
 import { SELECT_CLASS } from "@/lib/turmasAdmin";
 
@@ -144,6 +145,17 @@ export function AnalisarFrequenciaPage() {
                     tone={estatisticas.chamadas.pendentes ? "warning" : "default"}
                     hint={`${estatisticas.chamadas.concluidas} concluída(s) · ${estatisticas.chamadas.parciais} parcial(is)`}
                   />
+                </div>
+              )}
+
+              {estatisticas?.confiabilidade && (estatisticas.confiabilidade.legadas > 0 || estatisticas.confiabilidade.necessitamRevisao > 0) && (
+                <div role="status" className="flex items-start gap-2 rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">
+                  <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
+                  <p>
+                    {estatisticas.confiabilidade.legadas > 0 && `${estatisticas.confiabilidade.legadas} chamada(s) de histórico legado (composição da turma estimada: anterior ao controle de vínculos ou dependente de vínculo legado sem início conhecido). `}
+                    {estatisticas.confiabilidade.necessitamRevisao > 0 && `${estatisticas.confiabilidade.necessitamRevisao} chamada(s) necessitam revisão (frequência de quem não estava vinculado à turma na data). `}
+                    Os registros foram mantidos; confirmadas: {estatisticas.confiabilidade.confirmadas}.
+                  </p>
                 </div>
               )}
 

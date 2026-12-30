@@ -53,7 +53,7 @@ export function CronogramaResponsavel() {
     }).catch((err: unknown) => setError(err instanceof Error ? err.message : "Falha de conexão."))
       .finally(() => setLoading(false));
   }, []);
-  return <DashboardShell items={PARENT_NAV_ITEMS} title="Cronograma" description="Eventos disponíveis para sua família.">
+  return <DashboardShell items={PARENT_NAV_ITEMS} title="Eventos" description="Eventos disponíveis para sua família.">
     {error && <p role="alert" className="text-destructive">{error}</p>}
     {loading ? <p>Carregando...</p> : !error && events.length === 0 ? <p>Nenhum evento encontrado.</p> :
       events.map((event) => <Card key={event.id}><CardHeader><CardTitle>{event.titulo}</CardTitle></CardHeader>

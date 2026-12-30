@@ -11,7 +11,8 @@ import { RegistrarFrequenciaDto, AtualizarFrequenciaDto, StatusFrequencia } from
 import { USER_ROLES, UserRole } from '../../common/constants/user-roles';
 import { parseId } from '../../common/utils/parse-id';
 import { avaliarFrequencia, carregarConfiguracaoFrequencia } from './alerta-frequencia';
-import { ENCONTRO_NAO_CANCELADO, PREFIXO_CANCELADO, estaCancelado, resumoChamada } from './chamada';
+import { ENCONTRO_NAO_CANCELADO, PREFIXO_CANCELADO, estaCancelado } from './chamada';
+import { avaliarEncontros, paraResposta } from './composicao-historica';
 
 const toId = parseId;
 
@@ -53,15 +54,16 @@ export class FrequenciaService {
       this.prisma.encontroCatequetico.findMany({
         where,
         include: {
-          turma: {
+          turma: { select: { id: true, nome: true } },
+          conteudo: { select: { id: true, titulo: true } },
+          frequencias: {
             select: {
               id: true,
-              nome: true,
-              catequizandos: { select: { id: true, nome: true }, orderBy: { nome: 'asc' } },
+              status: true,
+              catequizandoId: true,
+              justificativas: { select: { motivo: true }, orderBy: { id: 'desc' }, take: 1 },
             },
           },
-          conteudo: { select: { id: true, titulo: true } },
-          frequencias: { select: { id: true, status: true, catequizandoId: true } },
         },
         orderBy: { data: 'desc' },
         take,
@@ -70,27 +72,82 @@ export class FrequenciaService {
       this.prisma.encontroCatequetico.count({ where }),
     ]);
 
+    // Participantes = quem tinha vínculo com a turma NA DATA do encontro (mesma regra da gravação em registrarFrequencia).
+    const historicas = await avaliarEncontros(this.prisma, encontros);
+    const idsNecessarios = new Set<string>();
+    for (const enc of encontros) {
+      historicas.get(enc.id.toString())!.esperadosIds.forEach((id) => idsNecessarios.add(id));
+      enc.frequencias.forEach((f) => idsNecessarios.add(f.catequizandoId.toString()));
+    }
+    const nomes = idsNecessarios.size
+      ? await this.prisma.catequizando.findMany({
+          where: { id: { in: [...idsNecessarios].map((id) => BigInt(id)) } },
+          select: { id: true, nome: true },
+        })
+      : [];
+    const nomePorId = new Map<string, string>(nomes.map((c) => [c.id.toString(), c.nome]));
+    const porNome = (a: { nome: string }, b: { nome: string }) => a.nome.localeCompare(b.nome, 'pt-BR');
+
+    // Entradas e saídas da turma (só datas e tipo, sem nome de outra turma): rótulos "Entrou em" / "Transferido em".
+    const turmasListadas = [...new Set(encontros.map((enc) => enc.turmaId))];
+    const periodos = turmasListadas.length
+      ? await this.prisma.catequizandoTurmaVinculo.findMany({
+          where: { turmaId: { in: turmasListadas } },
+          select: { catequizandoId: true, turmaId: true, inicioEm: true, fimEm: true, encerramento: true },
+          orderBy: { id: 'asc' },
+        })
+      : [];
+    const movimentacoes = (Array.isArray(periodos) ? periodos : []).map((p) => ({
+      catequizandoId: p.catequizandoId.toString(),
+      turmaId: p.turmaId.toString(),
+      entrouEm: p.inicioEm ?? null,
+      saiuEm: p.fimEm ?? null,
+      saida: p.encerramento ?? null,
+    }));
+
     return {
       total,
+      movimentacoes,
       encontros: encontros.map((enc) => {
         // Sem registro = chamada pendente para o catequizando (presenca null); AUSENTE é falta registrada.
         const registros = new Map(enc.frequencias.map((f) => [f.catequizandoId.toString(), f.status]));
-        const catequizandos = enc.turma.catequizandos.map((c) => ({
-          id: c.id.toString(),
-          nome: c.nome,
-          presenca: registros.get(c.id.toString()) ?? null,
-        }));
-        const registrados = catequizandos.filter((c) => c.presenca !== null).length;
+        const motivos = new Map(
+          enc.frequencias.map((f) => [f.catequizandoId.toString(), f.justificativas?.[0]?.motivo ?? null] as const),
+        );
+        const historica = historicas.get(enc.id.toString())!;
+        const elegiveis = new Set(historica.esperadosIds);
+        const catequizandos = historica.esperadosIds
+          .map((id) => ({
+            id,
+            nome: nomePorId.get(id) ?? '',
+            presenca: registros.get(id) ?? null,
+            motivo: motivos.get(id) ?? null,
+          }))
+          .sort(porNome);
+        // Frequência já gravada de quem não era da turma na data: preservada e visível, mas não editável.
+        const registrosForaDoVinculo = enc.frequencias
+          .filter((f) => !elegiveis.has(f.catequizandoId.toString()))
+          .map((f) => ({
+            id: f.catequizandoId.toString(),
+            nome: nomePorId.get(f.catequizandoId.toString()) ?? '',
+            presenca: f.status,
+            motivo: motivos.get(f.catequizandoId.toString()) ?? null,
+          }))
+          .sort(porNome);
         return {
           id: enc.id.toString(),
           turmaId: enc.turmaId.toString(),
           data: enc.data,
           tema: enc.tema,
+          // Observações do encontro (anotadas pelo catequista); no cancelado o texto guarda o marcador de cancelamento.
+          observacoes: estaCancelado(enc.observacoes) ? null : (enc.observacoes ?? null),
           turma: { id: enc.turma.id, nome: enc.turma.nome },
           conteudo: enc.conteudo,
           catequizandos,
+          registrosForaDoVinculo,
           totalCatequizandos: catequizandos.length,
-          chamada: resumoChamada(registrados, catequizandos.length),
+          cancelado: estaCancelado(enc.observacoes),
+          chamada: paraResposta(historica),
         };
       }),
     };
@@ -102,7 +159,11 @@ export class FrequenciaService {
     if (!Array.isArray(dto.presencas) || dto.presencas.length === 0) {
       throw new BadRequestException('Informe ao menos uma presença.');
     }
-    const presencas = dto.presencas.map((p) => ({ catequizandoId: toId(p.catequizandoId), status: p.status }));
+    const presencas = dto.presencas.map((p) => ({
+      catequizandoId: toId(p.catequizandoId),
+      status: p.status,
+      motivo: typeof p.motivo === 'string' ? p.motivo.trim() : '',
+    }));
     if (new Set(presencas.map((p) => p.catequizandoId.toString())).size !== presencas.length) {
       throw new BadRequestException('Existem registros duplicados');
     }
@@ -114,7 +175,7 @@ export class FrequenciaService {
           async (tx) => {
             const encontro = await tx.encontroCatequetico.findFirst({
               where: { id: encontroId, turma: { catequistas: { some: { catequista: { usuarioId: usuario } } } } },
-              select: { turmaId: true, observacoes: true },
+              select: { turmaId: true, data: true, observacoes: true },
             });
             if (!encontro) {
               throw new ForbiddenException('Sem acesso a este encontro');
@@ -122,13 +183,35 @@ export class FrequenciaService {
             if (estaCancelado(encontro.observacoes)) {
               throw new BadRequestException('Encontro cancelado: não é possível registrar frequência');
             }
-            const validos = await tx.catequizando.count({ where: { id: { in: ids }, turmaId: encontro.turmaId } });
-            if (validos !== ids.length) {
-              throw new BadRequestException('Alguns catequizandos não pertencem a esta turma');
+            // Elegíveis = quem tinha vínculo com a turma NA DATA do encontro (inicioEm <= data < fimEm): não registra
+            // quem entrou depois nem quem já tinha saído. Registros existentes não são tocados.
+            const avaliadas = await avaliarEncontros(tx, [
+              { id: encontroId, turmaId: encontro.turmaId, data: encontro.data },
+            ]);
+            const elegiveis = new Set(avaliadas.get(encontroId.toString())!.esperadosIds);
+            if (ids.some((id) => !elegiveis.has(id.toString()))) {
+              throw new BadRequestException('Alguns catequizandos não pertenciam a esta turma na data do encontro');
+            }
+            // Justificar exige o motivo, salvo se a frequência já estava justificada com motivo registrado.
+            const semMotivo = presencas.filter((p) => p.status === StatusFrequencia.JUSTIFICADO && !p.motivo);
+            if (semMotivo.length > 0) {
+              const jaJustificadas = await tx.frequencia.findMany({
+                where: {
+                  encontroId,
+                  catequizandoId: { in: semMotivo.map((p) => p.catequizandoId) },
+                  status: StatusFrequencia.JUSTIFICADO,
+                  justificativas: { some: {} },
+                },
+                select: { catequizandoId: true },
+              });
+              const ok = new Set((Array.isArray(jaJustificadas) ? jaJustificadas : []).map((f) => f.catequizandoId.toString()));
+              if (semMotivo.some((p) => !ok.has(p.catequizandoId.toString()))) {
+                throw new BadRequestException('Informe o motivo da justificativa de cada falta justificada');
+              }
             }
             const agora = new Date();
             for (const presenca of presencas) {
-              await tx.frequencia.upsert({
+              const gravada = await tx.frequencia.upsert({
                 where: { catequizandoId_encontroId: { catequizandoId: presenca.catequizandoId, encontroId } },
                 create: {
                   catequizandoId: presenca.catequizandoId,
@@ -137,16 +220,24 @@ export class FrequenciaService {
                   dataRegistro: agora,
                 },
                 update: { status: presenca.status, dataRegistro: agora },
+                select: { id: true },
               });
+              if (presenca.status === StatusFrequencia.JUSTIFICADO && presenca.motivo) {
+                const existente = await tx.justificativa.findFirst({ where: { frequenciaId: gravada.id }, select: { id: true } });
+                if (existente) {
+                  await tx.justificativa.update({ where: { id: existente.id }, data: { motivo: presenca.motivo } });
+                } else {
+                  await tx.justificativa.create({ data: { frequenciaId: gravada.id, motivo: presenca.motivo, status: 'PENDENTE' } });
+                }
+              }
             }
-            const [registrados, esperados] = await Promise.all([
-              tx.frequencia.count({ where: { encontroId, catequizando: { turmaId: encontro.turmaId } } }),
-              tx.catequizando.count({ where: { turmaId: encontro.turmaId } }),
-            ]);
+            const historica = (
+              await avaliarEncontros(tx, [{ id: encontroId, turmaId: encontro.turmaId, data: encontro.data }])
+            ).get(encontroId.toString())!;
             return {
               encontroId: dto.encontroId,
               registradas: presencas.length,
-              chamada: resumoChamada(registrados, esperados),
+              chamada: paraResposta(historica),
               mensagem: 'Frequência registrada com sucesso',
             };
           },
@@ -173,7 +264,7 @@ export class FrequenciaService {
     const encontros = await this.prisma.encontroCatequetico.findMany({
       where: { turmaId: id },
       include: {
-        turma: { select: { id: true, nome: true, _count: { select: { catequizandos: true } } } },
+        turma: { select: { id: true, nome: true } },
         frequencias: {
           include: {
             catequizando: { select: { id: true, nome: true } },
@@ -186,6 +277,7 @@ export class FrequenciaService {
     });
 
     const total = await this.prisma.encontroCatequetico.count({ where: { turmaId: id } });
+    const historicas = await avaliarEncontros(this.prisma, encontros);
 
     return {
       total,
@@ -205,7 +297,7 @@ export class FrequenciaService {
           ausentes,
           justificados,
           percentual,
-          chamada: resumoChamada(total, enc.turma?._count?.catequizandos ?? total),
+          chamada: paraResposta(historicas.get(enc.id.toString())!),
         };
       }),
     };
@@ -232,36 +324,54 @@ export class FrequenciaService {
       select: { id: true, nome: true, _count: { select: { catequizandos: true } } },
       orderBy: [{ nome: 'asc' }, { id: 'asc' }],
     });
+    // Percentuais por catequizando seguem a turma atual (fórmula inalterada); as chamadas usam a composição histórica,
+    // então turmas sem membros hoje também entram (podem ter encontros antigos com chamada pendente).
     const comAlunos = turmas.filter((t) => t._count.catequizandos > 0);
     const ids = comAlunos.map((t) => t.id);
+    const todasIds = turmas.map((t) => t.id);
     // mesmo critério de ENCONTRO_NAO_CANCELADO, sem `as const` (o Prisma não aceita o tipo readonly)
     const naoCancelados = { OR: [{ observacoes: null }, { NOT: { observacoes: { startsWith: PREFIXO_CANCELADO } } }] };
 
-    const [encontros, porCatequizando] = ids.length
-      ? await Promise.all([
-          this.prisma.encontroCatequetico.findMany({
-            where: { turmaId: { in: ids }, data: { lt: agora }, AND: [naoCancelados] },
-            select: { id: true, turmaId: true, _count: { select: { frequencias: true } } },
-          }),
-          this.prisma.frequencia.groupBy({
+    const [encontros, porCatequizando] = await Promise.all([
+      todasIds.length
+        ? this.prisma.encontroCatequetico.findMany({
+            where: { turmaId: { in: todasIds }, data: { lt: agora }, AND: [naoCancelados] },
+            select: { id: true, turmaId: true, data: true },
+          })
+        : [],
+      ids.length
+        ? this.prisma.frequencia.groupBy({
             by: ['catequizandoId', 'status'],
             where: { encontro: { turmaId: { in: ids }, ...naoCancelados }, catequizando: { turmaId: { in: ids } } },
             _count: { _all: true },
-          }),
-        ])
-      : [[], []];
+          })
+        : [],
+    ]);
+    const historicas = await avaliarEncontros(this.prisma, encontros);
 
     const resumoTurma = new Map(
-      comAlunos.map((t) => [t.id.toString(), { turmaId: t.id.toString(), nome: t.nome, pendentes: 0, parciais: 0, abaixoDoLimite: 0 }]),
+      turmas.map((t) => [
+        t.id.toString(),
+        {
+          turmaId: t.id.toString(),
+          nome: t.nome,
+          pendentes: 0,
+          parciais: 0,
+          abaixoDoLimite: 0,
+          legadas: 0,
+          necessitamRevisao: 0,
+        },
+      ]),
     );
-    const esperadosPorTurma = new Map(comAlunos.map((t) => [t.id.toString(), t._count.catequizandos]));
     for (const e of encontros) {
-      const chave = e.turmaId.toString();
-      const situacao = resumoChamada(e._count.frequencias, esperadosPorTurma.get(chave) ?? 0).situacao;
-      const resumo = resumoTurma.get(chave);
-      if (!resumo) continue;
-      if (situacao === 'PENDENTE') resumo.pendentes++;
-      else if (situacao === 'PARCIAL') resumo.parciais++;
+      const resumo = resumoTurma.get(e.turmaId.toString());
+      const historica = historicas.get(e.id.toString());
+      // Sem catequizando na turma naquela data não há chamada a fazer.
+      if (!resumo || !historica || historica.semParticipantes) continue;
+      if (historica.situacao === 'PENDENTE') resumo.pendentes++;
+      else if (historica.situacao === 'PARCIAL') resumo.parciais++;
+      if (historica.confiabilidade === 'LEGADA') resumo.legadas++;
+      else if (historica.confiabilidade === 'NECESSITA_REVISAO') resumo.necessitamRevisao++;
     }
 
     const contagem = new Map<string, { presentes: number; total: number }>();
@@ -290,7 +400,9 @@ export class FrequenciaService {
       if (resumo) resumo.abaixoDoLimite++;
     }
 
-    const turmasAcompanhadas = [...resumoTurma.values()].filter((t) => t.pendentes || t.parciais || t.abaixoDoLimite);
+    const turmasAcompanhadas = [...resumoTurma.values()].filter(
+      (t) => t.pendentes || t.parciais || t.abaixoDoLimite || t.necessitamRevisao,
+    );
     return {
       limitePercentual: limite,
       minimoRegistros,
@@ -310,6 +422,9 @@ export class FrequenciaService {
         pendentes: [...resumoTurma.values()].reduce((n, t) => n + t.pendentes, 0),
         parciais: [...resumoTurma.values()].reduce((n, t) => n + t.parciais, 0),
         turmasComPendencia: [...resumoTurma.values()].filter((t) => t.pendentes || t.parciais).length,
+        // Confiabilidade das chamadas analisadas (encontros passados, não cancelados, de turmas com participantes na data)
+        legadas: [...resumoTurma.values()].reduce((n, t) => n + t.legadas, 0),
+        necessitamRevisao: [...resumoTurma.values()].reduce((n, t) => n + t.necessitamRevisao, 0),
       },
       turmas: turmasAcompanhadas,
     };
@@ -373,7 +488,7 @@ export class FrequenciaService {
     const [encontros, porStatus, porCatequizando] = await Promise.all([
       this.prisma.encontroCatequetico.findMany({
         where: { turmaId: id },
-        select: { id: true, observacoes: true, _count: { select: { frequencias: true } } },
+        select: { id: true, turmaId: true, data: true, observacoes: true },
       }),
       this.prisma.frequencia.groupBy({
         by: ['status'],
@@ -389,12 +504,20 @@ export class FrequenciaService {
 
     const esperados = turma._count.catequizandos;
     const ativos = encontros.filter((e) => !estaCancelado(e.observacoes));
+    const historicas = await avaliarEncontros(this.prisma, ativos);
     const chamadas = { pendentes: 0, parciais: 0, concluidas: 0 };
+    const confiabilidade = { confirmadas: 0, legadas: 0, necessitamRevisao: 0 };
     for (const e of ativos) {
-      const situacao = resumoChamada(e._count.frequencias, esperados).situacao;
-      if (situacao === 'PENDENTE') chamadas.pendentes++;
-      else if (situacao === 'PARCIAL') chamadas.parciais++;
-      else chamadas.concluidas++;
+      const historica = historicas.get(e.id.toString())!;
+      // Sem catequizando na turma naquela data não há chamada a fazer: fica fora das três contagens.
+      if (!historica.semParticipantes) {
+        if (historica.situacao === 'PENDENTE') chamadas.pendentes++;
+        else if (historica.situacao === 'PARCIAL') chamadas.parciais++;
+        else chamadas.concluidas++;
+      }
+      if (historica.confiabilidade === 'CONFIRMADA') confiabilidade.confirmadas++;
+      else if (historica.confiabilidade === 'LEGADA') confiabilidade.legadas++;
+      else confiabilidade.necessitamRevisao++;
     }
 
     const contar = (status: string) => porStatus.find((g) => g.status === status)?._count._all ?? 0;
@@ -428,6 +551,7 @@ export class FrequenciaService {
       totalEncontros: ativos.length,
       encontrosCancelados: encontros.length - ativos.length,
       chamadas,
+      confiabilidade,
       totalRegistros,
       presentes,
       ausentes,
@@ -486,7 +610,11 @@ export class FrequenciaService {
     }
 
     // Somente registros válidos: encontros cancelados não contam. Chamada pendente = sem registro (nunca vira ausência).
-    const filtroTurma = turmaId ? { turmaId: toId(turmaId) } : catequizando.turmaId ? { turmaId: catequizando.turmaId } : {};
+    const filtroTurma = turmaId
+      ? { turmaId: toId(turmaId) }
+      : catequizando.turmaId
+        ? { turmaId: catequizando.turmaId }
+        : {};
     const where: any = {
       catequizandoId: id,
       encontro: { AND: [filtroTurma, ENCONTRO_NAO_CANCELADO] },

@@ -4,6 +4,7 @@ import { ArrowLeft, ExternalLink, UserPlus, Users } from "lucide-react";
 import { DashboardShell } from "@/components/layout/DashboardShell";
 import { EmptyState, ErrorState, LoadingState, StatCard, SuccessState } from "@/components/layout/PageStates";
 import { Badge } from "@/components/ui/badge";
+import { ConfiabilidadeBadge, type ChamadaInfo } from "@/components/frequencia/ConfiabilidadeChamada";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -16,7 +17,7 @@ import { api } from "@/lib/api";
 import { ADMIN_NAV_ITEMS } from "@/lib/sidebarNavItems";
 import { SELECT_CLASS, TURMAS_ADMIN_BASE, useTurmasRota, listarTurmasAdmin, mensagemDeErro, situacaoTurma, type Item, type TurmaAdmin } from "@/lib/turmasAdmin";
 
-type EncontroResumo = { id: string; data: string; tema?: string | null; conteudo?: { titulo?: string } | null; cancelado?: boolean; chamada?: { situacao: string; registrados: number; esperados: number } };
+type EncontroResumo = { id: string; data: string; tema?: string | null; conteudo?: { titulo?: string } | null; cancelado?: boolean; chamada?: ChamadaInfo };
 type Estatisticas = {
   totalEncontros: number; encontrosCancelados: number; totalRegistros: number; percentualPresenca: number;
   chamadas: { pendentes: number; parciais: number; concluidas: number };
@@ -220,7 +221,7 @@ export default function DetalheTurma() {
           <div className="overflow-x-auto"><Table><TableHeader><TableRow><TableHead>Data</TableHead><TableHead>Tema</TableHead><TableHead className="hidden md:table-cell">Conteúdo</TableHead><TableHead>Situação</TableHead><TableHead className="text-right">Ações</TableHead></TableRow></TableHeader><TableBody>
             {lista.map((e) => <TableRow key={e.id}>
               <TableCell>{data(e.data)}</TableCell><TableCell>{e.tema || "—"}</TableCell><TableCell className="hidden md:table-cell">{e.conteudo?.titulo || "—"}</TableCell>
-              <TableCell>{e.cancelado ? <Badge variant="destructive">Cancelado</Badge> : <Badge variant="outline">{rotuloChamada[e.chamada?.situacao ?? ""] ?? "—"}</Badge>}</TableCell>
+              <TableCell>{e.cancelado ? <Badge variant="destructive">Cancelado</Badge> : <div className="flex flex-wrap gap-1"><Badge variant="outline">{rotuloChamada[e.chamada?.situacao ?? ""] ?? "—"}</Badge><ConfiabilidadeBadge chamada={e.chamada} /></div>}</TableCell>
               <TableCell className="text-right"><Button asChild size="sm" variant="outline"><Link to={`/coordenador/encontros/${e.id}`}>Abrir</Link></Button></TableCell>
             </TableRow>)}
           </TableBody></Table></div>)}</Carregavel>

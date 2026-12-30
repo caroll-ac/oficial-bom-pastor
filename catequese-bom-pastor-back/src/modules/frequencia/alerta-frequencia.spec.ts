@@ -51,8 +51,10 @@ describe('FrequenciaService.acompanhamento', () => {
     turma: { findMany: jest.fn() },
     frequenciaConfiguracao: { findUnique: jest.fn() },
     encontroCatequetico: { findMany: jest.fn() },
-    frequencia: { groupBy: jest.fn() },
+    frequencia: { groupBy: jest.fn(), findMany: jest.fn() },
     catequizando: { findMany: jest.fn() },
+    catequizandoTurmaVinculo: { findMany: jest.fn() },
+    historicoVinculosMarco: { findUnique: jest.fn() },
   };
   const service = new FrequenciaService(prisma as never);
   const agora = new Date('2026-06-10T12:00:00Z');
@@ -64,9 +66,18 @@ describe('FrequenciaService.acompanhamento', () => {
     prisma.frequenciaConfiguracao.findUnique.mockResolvedValue(null); // padrões
     prisma.turma.findMany.mockResolvedValue([turma(1, 'Turma A', 4), turma(2, 'Turma B', 0), turma(3, 'Turma C', 2)]);
     prisma.encontroCatequetico.findMany.mockResolvedValue([
-      { id: 10n, turmaId: 1n, _count: { frequencias: 0 } }, // pendente
-      { id: 11n, turmaId: 1n, _count: { frequencias: 2 } }, // parcial
-      { id: 12n, turmaId: 1n, _count: { frequencias: 4 } }, // completa
+      { id: 10n, turmaId: 1n, data: new Date('2026-05-01') }, // pendente
+      { id: 11n, turmaId: 1n, data: new Date('2026-05-08') }, // parcial
+      { id: 12n, turmaId: 1n, data: new Date('2026-05-15') }, // completa
+    ]);
+    prisma.historicoVinculosMarco.findUnique.mockResolvedValue({ marcoEm: new Date('2026-01-01T00:00:00Z') });
+    prisma.catequizandoTurmaVinculo.findMany.mockResolvedValue([
+      ...[1n, 2n, 3n, 4n].map((c) => ({ catequizandoId: c, turmaId: 1n, inicioEm: null, fimEm: null })),
+      ...[5n, 6n].map((c) => ({ catequizandoId: c, turmaId: 3n, inicioEm: null, fimEm: null })),
+    ]);
+    prisma.frequencia.findMany.mockResolvedValue([
+      ...[1n, 2n].map((c) => ({ encontroId: 11n, catequizandoId: c })),
+      ...[1n, 2n, 3n, 4n].map((c) => ({ encontroId: 12n, catequizandoId: c })),
     ]);
     prisma.frequencia.groupBy.mockResolvedValue([
       g(1, 'PRESENTE', 3), g(1, 'AUSENTE', 1), // 75% no limite
@@ -92,16 +103,18 @@ describe('FrequenciaService.acompanhamento', () => {
 
   it('conta chamadas pendentes e parciais; completa, turma sem alunos e turma sem encontros não geram pendência', async () => {
     const r = await service.acompanhamento(USER_ROLES.COORDENADOR, agora);
-    expect(r.chamadas).toEqual({ pendentes: 1, parciais: 1, turmasComPendencia: 1 });
-    expect(r.turmas).toEqual([{ turmaId: '1', nome: 'Turma A', pendentes: 1, parciais: 1, abaixoDoLimite: 1 }]);
+    expect(r.chamadas).toEqual({ pendentes: 1, parciais: 1, turmasComPendencia: 1, legadas: 3, necessitamRevisao: 0 });
+    expect(r.turmas).toEqual([
+      { turmaId: '1', nome: 'Turma A', pendentes: 1, parciais: 1, abaixoDoLimite: 1, legadas: 3, necessitamRevisao: 0 },
+    ]);
   });
 
-  it('consulta só encontros já realizados e não cancelados, de turmas com catequizandos', async () => {
+  it('consulta só encontros já realizados e não cancelados, de todas as turmas (a composição é a da data)', async () => {
     await service.acompanhamento(USER_ROLES.COORDENADOR, agora);
     const where = prisma.encontroCatequetico.findMany.mock.calls[0][0].where;
     expect(where.data).toEqual({ lt: agora }); // encontro futuro não é pendência
     expect(where.AND).toEqual([ENCONTRO_NAO_CANCELADO]); // cancelado não é pendência
-    expect(where.turmaId).toEqual({ in: [1n, 3n] });
+    expect(where.turmaId).toEqual({ in: [1n, 2n, 3n] });
     expect(prisma.frequencia.groupBy.mock.calls[0][0].where.encontro).toMatchObject(ENCONTRO_NAO_CANCELADO);
   });
 
@@ -126,12 +139,47 @@ describe('FrequenciaService.acompanhamento', () => {
     expect(s.catequizandosAbaixoDoLimite.total).toBe(0); // Bia está exatamente em 50%
   });
 
-  it('sem turmas com catequizandos, devolve zeros sem consultar encontros', async () => {
+  it('turma sem catequizandos na data do encontro não tem chamada a fazer', async () => {
     prisma.turma.findMany.mockResolvedValue([turma(2, 'Turma B', 0)]);
+    prisma.encontroCatequetico.findMany.mockResolvedValue([{ id: 20n, turmaId: 2n, data: new Date('2026-05-01') }]);
+    prisma.catequizandoTurmaVinculo.findMany.mockResolvedValue([]);
+    prisma.frequencia.findMany.mockResolvedValue([]);
     const r = await service.acompanhamento(USER_ROLES.COORDENADOR, agora);
-    expect(r.chamadas).toEqual({ pendentes: 0, parciais: 0, turmasComPendencia: 0 });
+    expect(r.chamadas).toMatchObject({ pendentes: 0, parciais: 0, turmasComPendencia: 0 });
     expect(r.catequizandosAbaixoDoLimite).toEqual({ total: 0, itens: [] });
     expect(r.turmas).toEqual([]);
-    expect(prisma.encontroCatequetico.findMany).not.toHaveBeenCalled();
+  });
+
+  it('encontro com a turma de hoje, mas sem quem já saiu: usa a composição da data, não a atual', async () => {
+    // Dani saiu da turma 1 em 2026-05-05: no encontro de 05-01 era esperada; no de 05-08 não.
+    prisma.encontroCatequetico.findMany.mockResolvedValue([
+      { id: 10n, turmaId: 1n, data: new Date('2026-05-01') },
+      { id: 11n, turmaId: 1n, data: new Date('2026-05-08') },
+    ]);
+    prisma.catequizandoTurmaVinculo.findMany.mockResolvedValue([
+      { catequizandoId: 1n, turmaId: 1n, inicioEm: null, fimEm: null },
+      { catequizandoId: 9n, turmaId: 1n, inicioEm: null, fimEm: new Date('2026-05-05') },
+    ]);
+    prisma.frequencia.findMany.mockResolvedValue([
+      { encontroId: 10n, catequizandoId: 1n },
+      { encontroId: 11n, catequizandoId: 1n },
+    ]);
+    const r = await service.acompanhamento(USER_ROLES.COORDENADOR, agora);
+    // 05-01: 1 de 2 esperados (parcial); 05-08: 1 de 1 (completa)
+    expect(r.chamadas).toMatchObject({ pendentes: 0, parciais: 1 });
+  });
+
+  it('informa chamadas legadas (antes do marco T0) e as que necessitam de revisão', async () => {
+    prisma.encontroCatequetico.findMany.mockResolvedValue([
+      { id: 10n, turmaId: 1n, data: new Date('2025-11-01') }, // anterior ao marco: LEGADA
+      { id: 11n, turmaId: 1n, data: new Date('2026-05-08') }, // registro de quem não era da turma: REVISÃO
+    ]);
+    prisma.catequizandoTurmaVinculo.findMany.mockResolvedValue([
+      { catequizandoId: 1n, turmaId: 1n, inicioEm: null, fimEm: null },
+    ]);
+    prisma.frequencia.findMany.mockResolvedValue([{ encontroId: 11n, catequizandoId: 77n }]);
+    const r = await service.acompanhamento(USER_ROLES.COORDENADOR, agora);
+    expect(r.chamadas).toMatchObject({ legadas: 1, necessitamRevisao: 1, pendentes: 2 });
+    expect(r.turmas[0]).toMatchObject({ turmaId: '1', legadas: 1, necessitamRevisao: 1 });
   });
 });

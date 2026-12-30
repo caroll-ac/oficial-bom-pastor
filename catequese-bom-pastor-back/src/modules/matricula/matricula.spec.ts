@@ -29,6 +29,7 @@ describe('Matrícula MVP', () => {
       update: jest.fn(),
     },
     matriculaDecisao: { create: jest.fn() },
+    renovacao: { count: jest.fn(), findMany: jest.fn() },
     usuario: { findMany: jest.fn(), create: jest.fn() },
     perfil: { findUnique: jest.fn() },
     catequizando: { findFirst: jest.fn(), create: jest.fn(), update: jest.fn(), updateMany: jest.fn() },
@@ -168,6 +169,66 @@ describe('Matrícula MVP', () => {
     });
   });
 
+  describe('painel da Secretaria', () => {
+    it('exige autenticação e só atende a equipe (Secretaria, Coordenador, Administrador)', async () => {
+      await request(app.getHttpServer()).get('/api/secretaria/painel').expect(401);
+      for (const perfil of [USER_ROLES.RESPONSAVEL, USER_ROLES.CATEQUISTA]) {
+        await request(app.getHttpServer())
+          .get('/api/secretaria/painel')
+          .set('Authorization', auth([perfil]))
+          .expect(403);
+      }
+      expect(prisma.matricula.findMany).not.toHaveBeenCalled();
+    });
+
+    it('conta só o que exige ação: matrícula decidida não entra e a análise vale pela última da Secretaria', async () => {
+      const m = (id: bigint, status: string, resultado: string | null) => ({
+        id,
+        status,
+        dataSolicitacao: new Date(`2026-01-0${Number(id)}T10:00:00Z`),
+        catequizandoNome: `Aluno ${id}`,
+        decisoes: resultado ? [{ resultado }] : [],
+      });
+      prisma.matricula.findMany.mockResolvedValue([
+        m(1n, 'PENDENTE', null), // aguardando parecer
+        m(2n, 'PENDENTE', 'PENDENCIA_DOCUMENTAL'), // pendência pela análise
+        m(3n, 'PENDENTE', 'DOCUMENTACAO_OK'), // já analisada: fora das filas
+        m(4n, 'AGUARDANDO_COORDENADOR', 'PENDENCIA_DOCUMENTAL'), // com o coordenador
+        m(5n, 'PENDENCIA_DOCUMENTAL', null), // pendência pelo status
+      ]);
+      prisma.renovacao.count.mockResolvedValue(3);
+      prisma.renovacao.findMany.mockResolvedValue([
+        {
+          id: 7n,
+          ano: 2027,
+          criadoEm: new Date('2026-12-01T10:00:00Z'),
+          catequizando: { nome: 'Ana' },
+          responsavel: { usuario: { nome: 'Maria' } },
+        },
+      ]);
+      const r = await request(app.getHttpServer())
+        .get('/api/secretaria/painel')
+        .set('Authorization', auth([USER_ROLES.SECRETARIA]))
+        .expect(200);
+      expect(prisma.matricula.findMany.mock.calls[0][0].where).toEqual({
+        status: { in: ['PENDENTE', 'AGUARDANDO_COORDENADOR', 'PENDENCIA_DOCUMENTAL'] },
+      });
+      expect(prisma.renovacao.count).toHaveBeenCalledWith({ where: { status: 'PENDING' } });
+      expect(r.body.matriculas).toMatchObject({
+        aguardandoParecer: 1,
+        pendenciaDocumental: 2,
+        aguardandoCoordenador: 1,
+      });
+      expect(r.body.matriculas.fila.map((i: { protocolo: string }) => i.protocolo)).toEqual(['1', '2', '5']);
+      expect(r.body.renovacoes.pendentes).toBe(3);
+      expect(r.body.renovacoes.fila).toEqual([
+        { id: '7', ano: 2027, criadoEm: '2026-12-01T10:00:00.000Z', catequizando: 'Ana', responsavel: 'Maria' },
+      ]);
+      // nada de documento, CPF, telefone ou endereço no resumo
+      expect(JSON.stringify(r.body)).not.toMatch(/cpf|telefone|endereco|email/i);
+    });
+  });
+
   it('exige autenticação e restringe a listagem à equipe responsável', async () => {
     await request(app.getHttpServer()).get('/api/matriculas').expect(401);
     await request(app.getHttpServer())
@@ -197,6 +258,7 @@ describe('Matrícula MVP', () => {
           catequizandoEndereco: 'Rua Exemplo, 10',
           catequizandoTelefoneEmergencia: '11988888888',
           etapa: { id: 9007199254740993n, nome: 'Primeira Eucaristia I' },
+          decisoes: [{ resultado: 'PENDENCIA_DOCUMENTAL' }],
         },
       ]);
 
@@ -226,6 +288,7 @@ describe('Matrícula MVP', () => {
           etapa: { id: '9007199254740993', nome: 'Primeira Eucaristia I' },
           status: 'PENDENTE',
           dataSolicitacao: '2026-02-03T10:30:00.000Z',
+          ultimaAnaliseSecretaria: 'PENDENCIA_DOCUMENTAL',
         },
       ]);
       expect(prisma.matricula.findMany).toHaveBeenCalledWith({
@@ -245,6 +308,12 @@ describe('Matrícula MVP', () => {
           catequizandoEndereco: true,
           catequizandoTelefoneEmergencia: true,
           etapa: { select: { id: true, nome: true } },
+          decisoes: {
+            where: { etapa: 'SECRETARIA' },
+            orderBy: [{ decididoEm: 'desc' }, { id: 'desc' }],
+            take: 1,
+            select: { resultado: true },
+          },
         },
         orderBy: [{ dataSolicitacao: 'desc' }, { id: 'desc' }],
       });

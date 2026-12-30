@@ -18,6 +18,11 @@ export const SITUACOES_MATRICULA: { value: string; label: string }[] = [
   { value: "REJEITADA", label: "Rejeitada" },
 ];
 
+export const SITUACOES_CATEQUIZANDO: { value: string; label: string }[] = [
+  { value: "ATIVO", label: "Ativo" },
+  { value: "INATIVO", label: "Inativo" },
+];
+
 export function rotuloSituacao(situacao: string | null | undefined) {
   if (!situacao) return "Sem matrícula";
   return SITUACOES_MATRICULA.find((s) => s.value === situacao)?.label ?? situacao;
@@ -26,6 +31,7 @@ export function rotuloSituacao(situacao: string | null | undefined) {
 export type CatequizandoLista = {
   id: string;
   nome: string;
+  situacao?: string | null;
   matriculaId: string | null;
   situacaoMatricula: string | null;
   turma: { id: string; nome: string } | null;

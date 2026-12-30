@@ -22,6 +22,8 @@ interface EncontroFormProps {
   initialData?: EncontroCatequetico;
   isLoading?: boolean;
   error?: string;
+  /** Edição com a chamada já registrada: data e conteúdo ficam fixos para todos os perfis (o histórico de frequência depende deles). */
+  bloquearDataEConteudo?: boolean;
 }
 
 /** Valor de <input type="datetime-local"> no horário local (toISOString() devolveria UTC e deslocaria a hora). */
@@ -40,6 +42,7 @@ export const EncontroForm = ({
   initialData,
   isLoading = false,
   error,
+  bloquearDataEConteudo = false,
 }: EncontroFormProps) => {
   const [formData, setFormData] = useState({
     turmaId: initialData?.turmaId || '',
@@ -51,6 +54,11 @@ export const EncontroForm = ({
 
   const [isSubmitting, setIsSubmitting] = useState(false);
   const turmaSelecionada = turmas.find((turma) => turma.id === formData.turmaId);
+  // O conteúdo atual do encontro sempre aparece na lista, mesmo que já não esteja entre os liberados ao usuário.
+  const opcoesConteudo =
+    initialData?.conteudo && !conteudos.some((conteudo) => conteudo.id === initialData.conteudo?.id)
+      ? [{ id: initialData.conteudo.id, titulo: initialData.conteudo.titulo }, ...conteudos]
+      : conteudos;
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -62,8 +70,16 @@ export const EncontroForm = ({
     // Envia somente os campos aceitos pela API. O local do encontro é o da turma (não é enviado).
     const dataIso = new Date(formData.data).toISOString();
     const observacoes = formData.observacoes.trim() || undefined;
+    // Na edição só vão os campos alterados; observações vazias limpam o texto (string vazia), não são ignoradas.
+    const dataMudou = !!initialData && formData.data !== paraCampoDataHora(initialData.data);
+    const conteudoMudou = !!initialData && !!formData.conteudoId && formData.conteudoId !== initialData.conteudoId;
     const payload: CriarEncontroInput | AtualizarEncontroInput = initialData
-      ? { data: dataIso, tema: formData.tema.trim(), conteudoId: formData.conteudoId || undefined, observacoes }
+      ? {
+          data: dataMudou ? dataIso : undefined,
+          tema: formData.tema.trim(),
+          conteudoId: conteudoMudou ? formData.conteudoId : undefined,
+          observacoes: formData.observacoes.trim(),
+        }
       : { turmaId: formData.turmaId, data: dataIso, tema: formData.tema.trim(), conteudoId: formData.conteudoId, observacoes };
 
     try {
@@ -126,9 +142,14 @@ export const EncontroForm = ({
               onChange={(e) =>
                 setFormData({ ...formData, data: e.target.value })
               }
-              disabled={isSubmitting || isLoading}
+              disabled={isSubmitting || isLoading || bloquearDataEConteudo}
               required
             />
+            {bloquearDataEConteudo && (
+              <p className="mt-1 text-sm text-muted-foreground">
+                A chamada deste encontro já foi registrada: a data e o conteúdo não podem mais ser alterados. Tema e observações continuam editáveis.
+              </p>
+            )}
           </div>
 
           <div>
@@ -153,20 +174,20 @@ export const EncontroForm = ({
               onValueChange={(value) =>
                 setFormData({ ...formData, conteudoId: value })
               }
-              disabled={isSubmitting || isLoading}
+              disabled={isSubmitting || isLoading || bloquearDataEConteudo}
             >
               <SelectTrigger id="conteudoId">
                 <SelectValue placeholder="Selecione um conteúdo" />
               </SelectTrigger>
               <SelectContent>
-                {conteudos.map((conteudo) => (
+                {opcoesConteudo.map((conteudo) => (
                   <SelectItem key={conteudo.id} value={conteudo.id}>
                     {conteudo.titulo}
                   </SelectItem>
                 ))}
               </SelectContent>
             </Select>
-            {conteudos.length === 0 && (
+            {opcoesConteudo.length === 0 && (
               <p className="mt-1 text-sm text-destructive">
                 Nenhum conteúdo disponível. Catequistas só usam conteúdos liberados pela coordenação.
               </p>

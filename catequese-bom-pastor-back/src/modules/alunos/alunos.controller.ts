@@ -25,6 +25,7 @@ export class CatequizandosController {
   @ApiQuery({ name: 'busca', required: false })
   @ApiQuery({ name: 'etapaId', required: false })
   @ApiQuery({ name: 'situacao', required: false, description: 'Situação da matrícula' })
+  @ApiQuery({ name: 'situacaoCatequizando', required: false, description: 'Situação cadastral: ATIVO ou INATIVO' })
   @ApiQuery({ name: 'limit', required: false, type: Number })
   @ApiQuery({ name: 'offset', required: false, type: Number })
   findAll(
@@ -36,6 +37,7 @@ export class CatequizandosController {
     @Query('busca') busca?: string,
     @Query('etapaId') etapaId?: string,
     @Query('situacao') situacao?: string,
+    @Query('situacaoCatequizando') situacaoCatequizando?: string,
     @GetUser('id') userId?: string,
     @GetUser('role') role?: UserRole,
     @GetUser('perfis') perfis?: UserRole[],
@@ -48,7 +50,7 @@ export class CatequizandosController {
       limit ? parseInt(limit) : 20,
       offset ? parseInt(offset) : 0,
       semTurma === 'true',
-      { busca, etapaId, situacao },
+      { busca, etapaId, situacao, situacaoCatequizando },
       perfis,
     );
   }
