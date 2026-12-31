@@ -5,6 +5,7 @@ import { Input } from "@/components/ui/input";
 import { DashboardShell } from "@/components/layout/DashboardShell";
 import { HistoricoAnalisesSecretaria, type AnaliseSecretaria } from "@/components/matriculas/HistoricoAnalisesSecretaria";
 import { MatriculaStatusBadge } from "@/components/matriculas/MatriculaStatusBadge";
+import { ArquivoDocumento } from "@/components/matriculas/ArquivoDocumento";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -48,6 +49,7 @@ interface MatriculaDetalheResponse extends MatriculaResponse {
   documentos: {
     id: string;
     tipoDocumento: string;
+    arquivoDisponivel: boolean;
     nomeArquivo: string;
     status: string;
     parecer: string | null;
@@ -417,6 +419,7 @@ export default function CoordenadorMatriculasPage() {
                           <Dado label="Data de envio" valor={formatarData(d.dataEnvio)} />
                           <Dado label="Parecer" valor={d.parecer ?? ""} />
                         </dl>
+                        <ArquivoDocumento key={`${d.id}-${d.dataEnvio}`} matriculaId={detalhe.protocolo} documentoId={d.id} disponivel={d.arquivoDisponivel} />
                       </li>
                     ))}
                   </ul>
@@ -426,7 +429,9 @@ export default function CoordenadorMatriculasPage() {
               {podeDecidir && !enviando && ["PENDENTE", "AGUARDANDO_COORDENADOR"].includes(detalhe.status) && (
                 <Button variant="outline" asChild>
                   <Link to={`/secretaria/matriculas?protocolo=${encodeURIComponent(detalhe.protocolo)}`}>Operações e observações desta matrícula</Link>
-              {detalhe.status === "APROVADA" && (
+                  </Button>
+              )}
+              {detalhe.status === "APROVADA" && ( 
                 <Button type="button" variant="outline" disabled={enviando} onClick={() => void reenviarEmail()}>
                   {enviando ? "Enviando..." : "Reenviar e-mail de aprovação"}
                 </Button>

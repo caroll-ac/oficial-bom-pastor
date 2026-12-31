@@ -25,7 +25,7 @@ export class CreateItemLojaDto {
   @IsString()
   descricao?: string;
 
-  @ApiProperty({ example: 29.90, description: 'Preço do item' })
+  @ApiProperty({ example: 29.9, description: 'Preço do item' })
   @IsNumber({ maxDecimalPlaces: 2 })
   @IsPositive()
   preco: number;

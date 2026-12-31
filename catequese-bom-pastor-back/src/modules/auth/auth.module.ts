@@ -8,12 +8,7 @@ import { JwtStrategy } from './strategies/jwt.strategy';
 import { MailerModule } from '../../common/mailer/mailer.module';
 
 @Module({
-  imports: [
-    PassportModule,
-    JwtModule.register({}),
-    ConfigModule,
-    MailerModule,
-  ],
+  imports: [PassportModule, JwtModule.register({}), ConfigModule, MailerModule],
   controllers: [AuthController],
   providers: [AuthService, JwtStrategy],
   exports: [AuthService],

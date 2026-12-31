@@ -21,6 +21,10 @@ model Usuario {
   comunicados               Comunicado[]
   disponibilizacoesConteudo DisponibilizacaoConteudo[]
   decisoesMatricula         MatriculaDecisao[]
+  vinculosTurmaIniciados    CatequizandoTurmaVinculo[] @relation("VinculoTurmaUsuarioInicio")
+  vinculosTurmaEncerrados   CatequizandoTurmaVinculo[] @relation("VinculoTurmaUsuarioFim")
+  mensagensRenovacao        RenovacaoMensagem[]
+  configuracoesFrequencia   FrequenciaConfiguracao[]
   mensagensRecebidas        Mensagem[]                 @relation("MensagemDestinatario")
   mensagensEnviadas         Mensagem[]                 @relation("MensagemRemetente")
   tokensPasswordSetup       PasswordSetupToken[]
@@ -155,6 +159,7 @@ model Catequizando {
   participacoes      ParticipacaoEvento[]
   sacramentos        Sacramento[]
   renovacoes         Renovacao[]
+  vinculosTurma      CatequizandoTurmaVinculo[]
 
   @@index([responsavelId], map: "idx_catequizando_responsavel")
   @@index([turmaId], map: "idx_catequizando_turma")
@@ -173,10 +178,60 @@ model Renovacao {
   catequizando    Catequizando         @relation(fields: [catequizandoId], references: [id])
   responsavel     Responsavel          @relation(fields: [responsavelId], references: [id])
   documentos      RenovacaoDocumento[]
+  mensagens       RenovacaoMensagem[]
 
   @@unique([catequizandoId, ano])
   @@index([responsavelId])
   @@map("renovacao")
+}
+
+/// Configuração global dos alertas de frequência. Linha única (id = 1, garantida por CHECK na migration).
+/// Sem a linha, o sistema usa os valores padrão (75% e 3 registros) até a primeira gravação.
+model FrequenciaConfiguracao {
+  id               Int      @id @default(1)
+  limitePercentual Int      @default(75) @map("limite_percentual")
+  minimoRegistros  Int      @default(3) @map("minimo_registros")
+  atualizadoEm     DateTime @default(now()) @updatedAt @map("atualizado_em")
+  atualizadoPor    BigInt?  @map("atualizado_por")
+  atualizador      Usuario? @relation(fields: [atualizadoPor], references: [id], onDelete: SetNull, onUpdate: Cascade, map: "frequencia_configuracao_atualizado_por_fkey")
+
+  @@map("frequencia_configuracao")
+}
+
+/// Histórico imutável dos vínculos entre catequizando e turma. `Catequizando.turmaId` continua sendo o vínculo
+/// atual e é mantido igual ao único vínculo aberto (`fimEm` nulo) por constraint trigger no PostgreSQL.
+/// Períodos semiabertos [inicioEm, fimEm). `inicioEm` nulo = entrada anterior ao histórico (origem LEGADO, data desconhecida).
+/// Índice único parcial (um vínculo aberto por catequizando), CHECKs e triggers existem só na migration SQL
+/// (20261224120000_catequizando_turma_vinculo): o Prisma não os modela.
+model CatequizandoTurmaVinculo {
+  id               BigInt       @id @default(autoincrement())
+  catequizandoId   BigInt       @map("catequizando_id")
+  turmaId          BigInt       @map("turma_id")
+  inicioEm         DateTime?    @map("inicio_em")
+  fimEm            DateTime?    @map("fim_em")
+  origem           String       @db.VarChar(20)
+  encerramento     String?      @db.VarChar(20)
+  motivo           String?
+  usuarioInicioId  BigInt?      @map("usuario_inicio_id")
+  usuarioFimId     BigInt?      @map("usuario_fim_id")
+  criadoEm         DateTime     @default(now()) @map("criado_em")
+  catequizando     Catequizando @relation(fields: [catequizandoId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "fk_vinculo_catequizando")
+  turma            Turma        @relation(fields: [turmaId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "fk_vinculo_turma")
+  usuarioInicio    Usuario?     @relation("VinculoTurmaUsuarioInicio", fields: [usuarioInicioId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "fk_vinculo_usuario_inicio")
+  usuarioFim       Usuario?     @relation("VinculoTurmaUsuarioFim", fields: [usuarioFimId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "fk_vinculo_usuario_fim")
+
+  @@index([turmaId, inicioEm, fimEm], map: "idx_vinculo_turma_periodo")
+  @@index([catequizandoId, inicioEm], map: "idx_vinculo_catequizando_inicio")
+  @@map("catequizando_turma_vinculo")
+}
+
+/// Marco T0 do histórico de vínculos: instante (UTC, relógio do PostgreSQL) em que a migration foi aplicada.
+/// Linha única, gravada pela migration e imutável (trigger). Encontros anteriores a T0 são sempre LEGADA.
+model HistoricoVinculosMarco {
+  id      Int      @id @default(1)
+  marcoEm DateTime @map("marco_em")
+
+  @@map("historico_vinculos_marco")
 }
 
 model RenovacaoConfiguracao {
@@ -197,6 +252,20 @@ model RenovacaoDocumento {
   @@map("renovacao_documento")
 }
 
+model RenovacaoMensagem {
+  id          BigInt    @id @default(autoincrement())
+  renovacaoId BigInt    @map("renovacao_id")
+  usuarioId   BigInt    @map("usuario_id")
+  tipo        String
+  texto       String
+  criadoEm    DateTime  @default(now()) @map("criado_em")
+  renovacao   Renovacao @relation(fields: [renovacaoId], references: [id], onDelete: Cascade)
+  usuario     Usuario   @relation(fields: [usuarioId], references: [id], onDelete: NoAction)
+
+  @@index([renovacaoId, criadoEm])
+  @@map("renovacao_mensagem")
+}
+
 model Turma {
   id            BigInt                @id @default(autoincrement())
   etapaId       BigInt                @map("etapa_id")
@@ -211,6 +280,7 @@ model Turma {
   eventos       Evento[]
   etapa         EtapaCatequetica      @relation(fields: [etapaId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "fk_turma_etapa")
   catequistas   TurmaCatequista[]
+  vinculos      CatequizandoTurmaVinculo[]
 
   @@index([etapaId], map: "idx_turma_etapa")
   @@map("turma")
@@ -225,6 +295,7 @@ model EtapaCatequetica {
   conteudos  EtapaConteudo[]
   matriculas Matricula[]
   turmas     Turma[]
+  musicasPortal MusicaPortalEtapa[]
 
   @@map("etapa_catequetica")
 }
@@ -233,6 +304,7 @@ model Documento {
   id            BigInt    @id @default(autoincrement())
   matriculaId   BigInt    @map("matricula_id")
   nomeArquivo   String    @map("nome_arquivo")
+  fileKey       String?   @map("file_key")
   tipoDocumento String    @map("tipo_documento")
   status        String   
   parecer       String?  
@@ -451,3 +523,245 @@ enum TipoPasswordSetup {
 }
 
 
+
+// ===================== Portal público e Gestão do Portal =====================
+
+enum StatusPagamentoPortal {
+  CRIADO
+  PENDENTE
+  APROVADO
+  REJEITADO
+  CANCELADO
+  REEMBOLSADO
+}
+
+enum CategoriaAlbum {
+  CELEBRACOES
+  ENCONTROS_ESPECIAIS
+  EVENTOS_COMUNITARIOS
+  ATIVIDADES_CATEQUETICAS
+}
+
+enum StatusPublicacao {
+  RASCUNHO
+  PUBLICADO
+}
+
+enum AutorizacaoImagem {
+  NAO_INFORMADA
+  SEM_PESSOAS_IDENTIFICAVEIS
+  ADULTOS_AUTORIZADOS
+  MENORES_AUTORIZADOS_RESPONSAVEIS
+}
+
+model MatriculaPeriodo {
+  id                  Int       @id @default(1)
+  ativo               Boolean   @default(false)
+  dataAbertura        DateTime? @map("data_abertura")
+  dataEncerramento    DateTime? @map("data_encerramento")
+  orientacoes         String?
+  mensagemEncerramento String?  @map("mensagem_encerramento")
+  atualizadoEm        DateTime  @default(now()) @map("atualizado_em")
+  atualizadoPor       BigInt?   @map("atualizado_por")
+
+  @@map("matricula_periodo")
+}
+
+model Parceiro {
+  id           BigInt   @id @default(autoincrement())
+  nome         String
+  descricao    String?
+  contato      String?
+  site         String?
+  logoChave    String?  @map("logo_chave")
+  capaChave    String?  @map("capa_chave")
+  ativo        Boolean  @default(true)
+  destaque     Boolean  @default(false)
+  criadoEm     DateTime @default(now()) @map("criado_em")
+  atualizadoEm DateTime @default(now()) @map("atualizado_em")
+
+  credencialMp ParceiroCredencialMp?
+  produtos     ProdutoParceiro[]
+  vendas       VendaParceiro[]
+
+  @@index([ativo, destaque], map: "idx_parceiro_ativo_destaque")
+  @@map("parceiro")
+}
+
+// Credenciais OAuth do Mercado Pago de cada parceiro. Tokens SEMPRE cifrados (AES-256-GCM) pela aplicação.
+model ParceiroCredencialMp {
+  parceiroId         BigInt    @id @map("parceiro_id")
+  mpUserId           String?   @map("mp_user_id")
+  accessTokenCifrado String    @map("access_token_cifrado")
+  refreshTokenCifrado String?  @map("refresh_token_cifrado")
+  publicKey          String?   @map("public_key")
+  expiraEm           DateTime? @map("expira_em")
+  atualizadoEm       DateTime  @default(now()) @map("atualizado_em")
+  parceiro           Parceiro  @relation(fields: [parceiroId], references: [id], onDelete: Cascade)
+
+  @@map("parceiro_credencial_mp")
+}
+
+model ProdutoParceiro {
+  id            BigInt   @id @default(autoincrement())
+  parceiroId    BigInt   @map("parceiro_id")
+  nome          String
+  descricao     String?
+  precoCentavos Int      @map("preco_centavos")
+  moeda         String   @default("BRL")
+  disponivel    Boolean  @default(true)
+  publicado     Boolean  @default(false)
+  criadoEm      DateTime @default(now()) @map("criado_em")
+  atualizadoEm  DateTime @default(now()) @map("atualizado_em")
+
+  parceiro Parceiro               @relation(fields: [parceiroId], references: [id], onDelete: Restrict)
+  imagens  ProdutoParceiroImagem[]
+  vendas   VendaParceiro[]
+
+  @@index([parceiroId], map: "idx_produto_parceiro")
+  @@index([publicado, disponivel], map: "idx_produto_publicado")
+  @@map("produto_parceiro")
+}
+
+model ProdutoParceiroImagem {
+  id        BigInt          @id @default(autoincrement())
+  produtoId BigInt          @map("produto_id")
+  chave     String
+  ordem     Int             @default(0)
+  produto   ProdutoParceiro @relation(fields: [produtoId], references: [id], onDelete: Cascade)
+
+  @@index([produtoId], map: "idx_produto_imagem")
+  @@map("produto_parceiro_imagem")
+}
+
+// Venda de produto de parceiro: o dinheiro pertence ao parceiro, nunca é receita da catequese.
+model VendaParceiro {
+  id                BigInt                @id @default(autoincrement())
+  produtoId         BigInt                @map("produto_id")
+  parceiroId        BigInt                @map("parceiro_id")
+  compradorNome     String                @map("comprador_nome")
+  compradorEmail    String                @map("comprador_email")
+  valorCentavos     Int                   @map("valor_centavos")
+  moeda             String                @default("BRL")
+  status            StatusPagamentoPortal @default(CRIADO)
+  externalReference String                @unique @map("external_reference")
+  idempotencyKey    String                @unique @map("idempotency_key")
+  mpPreferenceId    String?               @map("mp_preference_id")
+  mpPaymentId       String?               @unique @map("mp_payment_id")
+  criadoEm          DateTime              @default(now()) @map("criado_em")
+  atualizadoEm      DateTime              @default(now()) @map("atualizado_em")
+  aprovadoEm        DateTime?             @map("aprovado_em")
+
+  produto  ProdutoParceiro @relation(fields: [produtoId], references: [id], onDelete: Restrict)
+  parceiro Parceiro        @relation(fields: [parceiroId], references: [id], onDelete: Restrict)
+
+  @@index([parceiroId, status], map: "idx_venda_parceiro_status")
+  @@index([criadoEm], map: "idx_venda_criado")
+  @@map("venda_parceiro")
+}
+
+// Conta Mercado Pago da catequese para doações (separada das dos parceiros). Singleton id = 1.
+model DoacaoConfiguracao {
+  id                  Int      @id @default(1)
+  ativa               Boolean  @default(false)
+  finalidade          String?
+  recebedor           String?
+  valoresSugeridos    Int[]    @map("valores_sugeridos")
+  accessTokenCifrado  String?  @map("access_token_cifrado")
+  atualizadoEm        DateTime @default(now()) @map("atualizado_em")
+  atualizadoPor       BigInt?  @map("atualizado_por")
+
+  @@map("doacao_configuracao")
+}
+
+model Doacao {
+  id                BigInt                @id @default(autoincrement())
+  doadorNome        String?               @map("doador_nome")
+  doadorEmail       String?               @map("doador_email")
+  anonima           Boolean               @default(false)
+  valorCentavos     Int                   @map("valor_centavos")
+  moeda             String                @default("BRL")
+  status            StatusPagamentoPortal @default(CRIADO)
+  externalReference String                @unique @map("external_reference")
+  idempotencyKey    String                @unique @map("idempotency_key")
+  mpPreferenceId    String?               @map("mp_preference_id")
+  mpPaymentId       String?               @unique @map("mp_payment_id")
+  criadoEm          DateTime              @default(now()) @map("criado_em")
+  atualizadoEm      DateTime              @default(now()) @map("atualizado_em")
+  aprovadoEm        DateTime?             @map("aprovado_em")
+
+  @@index([status, criadoEm], map: "idx_doacao_status")
+  @@map("doacao")
+}
+
+// Registro de notificações do Mercado Pago para idempotência (mesma notificação nunca é processada duas vezes).
+model PagamentoNotificacao {
+  id            BigInt    @id @default(autoincrement())
+  origem        String
+  mpPaymentId   String    @map("mp_payment_id")
+  statusMp      String    @map("status_mp")
+  requestId     String?   @map("request_id")
+  recebidoEm    DateTime  @default(now()) @map("recebido_em")
+  processadoEm  DateTime? @map("processado_em")
+
+  @@unique([origem, mpPaymentId, statusMp], map: "uq_notificacao_pagamento")
+  @@map("pagamento_notificacao")
+}
+
+model AlbumGaleria {
+  id                  BigInt            @id @default(autoincrement())
+  titulo              String
+  descricao           String?
+  dataEvento          DateTime?         @map("data_evento") @db.Date
+  categoria           CategoriaAlbum
+  status              StatusPublicacao  @default(RASCUNHO)
+  autorizacaoImagem   AutorizacaoImagem @default(NAO_INFORMADA) @map("autorizacao_imagem")
+  autorizacaoObs      String?           @map("autorizacao_obs")
+  publicadoEm         DateTime?         @map("publicado_em")
+  criadoEm            DateTime          @default(now()) @map("criado_em")
+  atualizadoEm        DateTime          @default(now()) @map("atualizado_em")
+  fotos               FotoAlbum[]
+
+  @@index([status, dataEvento], map: "idx_album_status")
+  @@map("album_galeria")
+}
+
+model FotoAlbum {
+  id       BigInt       @id @default(autoincrement())
+  albumId  BigInt       @map("album_id")
+  chave    String
+  legenda  String?
+  ordem    Int          @default(0)
+  criadoEm DateTime     @default(now()) @map("criado_em")
+  album    AlbumGaleria @relation(fields: [albumId], references: [id], onDelete: Cascade)
+
+  @@index([albumId, ordem], map: "idx_foto_album")
+  @@map("foto_album")
+}
+
+model MusicaPortal {
+  id          BigInt   @id @default(autoincrement())
+  titulo      String
+  artista     String
+  tema        String?
+  descricao   String?
+  youtubeId   String   @map("youtube_id")
+  publicada   Boolean  @default(false)
+  criadoEm    DateTime @default(now()) @map("criado_em")
+  atualizadoEm DateTime @default(now()) @map("atualizado_em")
+  etapas      MusicaPortalEtapa[]
+
+  @@index([publicada], map: "idx_musica_publicada")
+  @@map("musica_portal")
+}
+
+model MusicaPortalEtapa {
+  musicaId BigInt           @map("musica_id")
+  etapaId  BigInt           @map("etapa_id")
+  musica   MusicaPortal     @relation(fields: [musicaId], references: [id], onDelete: Cascade)
+  etapa    EtapaCatequetica @relation(fields: [etapaId], references: [id], onDelete: Cascade)
+
+  @@id([musicaId, etapaId])
+  @@index([etapaId], map: "idx_musica_etapa")
+  @@map("musica_portal_etapa")
+}

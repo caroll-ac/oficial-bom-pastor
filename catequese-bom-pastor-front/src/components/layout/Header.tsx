@@ -1,7 +1,7 @@
 import logoParoquia from "@/assets/logo-paroquia.jpg";
 import { Button } from "@/components/ui/button";
 import { ThemeToggle } from "@/components/theme-toggle";
-import { BookOpen, ClipboardList, Heart, Home, LogIn, Menu, X } from "lucide-react";
+import { BookOpen, Handshake, Home, Images, LogIn, Menu, Music, X } from "lucide-react";
 import { useState } from "react";
 import { Link, useLocation } from "react-router-dom";
 
@@ -12,8 +12,9 @@ export function Header() {
   const navItems = [
     { label: "Início", href: "/", icon: Home },
     { label: "Sobre", href: "/sobre", icon: BookOpen },
-    { label: "Lojinha", href: "/lojinha", icon: Heart },
-    { label: "Matrícula", href: "/matricula", icon: ClipboardList },
+    { label: "Parceiros", href: "/parceiros", icon: Handshake },
+    { label: "Galeria", href: "/galeria", icon: Images },
+    { label: "Músicas", href: "/musicas", icon: Music },
   ];
 
   const isActive = (href: string) => {

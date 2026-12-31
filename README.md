@@ -1,294 +1,74 @@
-# Sistema de Gestão Catequética
+# Catequese Bom Pastor
 
-Sistema web para gerenciamento de catequese paroquial, permitindo o controle de matrículas, catequizandos, frequência, conteúdos catequéticos, comunicação e eventos.
+Plataforma web para a gestão da catequese paroquial: matrículas e rematrículas, catequizandos e turmas, encontros, frequência, conteúdos catequéticos, cronograma de eventos e comunicação entre a paróquia e as famílias.
 
----
+O projeto substitui fichas, planilhas e grupos de mensagens por um sistema único, com controle de acesso por perfil e rastreabilidade das decisões da coordenação.
 
-## Objetivo
+## Perfis de acesso
 
-O projeto tem como objetivo modernizar a gestão da catequese, substituindo processos manuais realizados por meio de fichas, planilhas e aplicativos de mensagens, oferecendo uma plataforma centralizada para responsáveis, catequistas, secretaria e coordenação.
+Um usuário pode ter mais de um perfil. A autorização é sempre calculada no backend, a partir dos perfis atuais do usuário no banco.
 
----
+| Perfil | Responsabilidades principais |
+| --- | --- |
+| Responsável | Solicita matrícula e rematrícula, acompanha filhos, frequência, encontros, documentos e eventos; troca mensagens com a catequese. |
+| Catequista | Consulta as turmas e os conteúdos liberados para ele, cria encontros, registra a chamada, acessa materiais e responde mensagens. |
+| Secretaria | Confere documentos, emite pareceres de matrícula, consulta catequizandos e acompanha rematrículas. |
+| Coordenador | Administra a operação catequética: turmas, vínculos de catequistas e catequizandos, correção de etapa, conteúdos, encontros, frequência, eventos de turma, decisões de matrícula e rematrícula, alertas de frequência. |
+| Administrador | Tudo o que o Coordenador faz e, de forma exclusiva: usuários e perfis, cadastro de catequistas, exclusões, período de rematrícula, eventos gerais e configurações administrativas. |
 
-# Principais Funcionalidades
+A matriz detalhada está em [docs/ARQUITETURA.md](docs/ARQUITETURA.md).
 
-## Matrículas
+## Tecnologias
 
-- Solicitação online de matrícula.
-- Envio de documentos obrigatórios.
-- Análise documental pela secretaria.
-- Aprovação ou rejeição pelo coordenador.
-- Criação automática de acesso para responsáveis após aprovação.
+- **Backend:** Node.js, NestJS, TypeScript, Prisma ORM 5, PostgreSQL, autenticação JWT, e-mail via SMTP, armazenamento de objetos compatível com S3.
+- **Frontend:** React 18, TypeScript, Vite, Tailwind CSS, shadcn/ui, React Router, React Query, React Hook Form e Zod.
+- **Infraestrutura de desenvolvimento:** Docker Compose (PostgreSQL, MinIO e pgAdmin).
 
-## Gestão de Catequizandos
-
-- Cadastro de catequizandos.
-- Histórico catequético.
-- Promoção entre etapas.
-- Controle de situação do catequizando.
-- Registro de sacramentos.
-
-## Gestão de Turmas
-
-- Cadastro de turmas.
-- Associação de catequistas.
-- Controle de etapas catequéticas.
-- Transferência de catequizandos entre turmas.
-
-## Frequência
-
-- Realização de chamadas.
-- Controle de presença.
-- Justificativas de faltas.
-- Controle de reposições.
-- Cálculo de frequência.
-
-## Conteúdo Catequético
-
-- Cadastro de conteúdos catequéticos.
-- Disponibilização para catequistas.
-- Associação de conteúdos aos encontros.
-- Biblioteca de materiais de apoio.
-
-## Comunicação
-
-- Mensagens entre usuários.
-- Comunicados gerais.
-- Comunicados por turma.
-
-## Eventos
-
-- Cadastro de eventos.
-- Controle de participação.
-- Registro de presença.
-
----
-
-# Perfis de Usuário
-
-## Responsável
-
-- Solicitar matrícula.
-- Acompanhar catequizandos.
-- Consultar frequência.
-- Consultar conteúdos.
-- Consultar eventos.
-- Enviar documentos.
-- Justificar faltas.
-- Enviar mensagens.
-
-## Catequista
-
-- Visualizar turmas.
-- Registrar conteúdos.
-- Realizar chamadas.
-- Gerenciar reposições.
-- Consultar materiais.
-- Responder mensagens.
-
-## Secretaria
-
-- Conferir documentos.
-- Analisar matrículas.
-- Emitir pareceres.
-- Atualizar cadastros.
-- Gerar relatórios administrativos.
-
-## Coordenador
-
-- Herdar todas as permissões do Catequista.
-- Aprovar matrículas.
-- Aprovar documentos.
-- Gerenciar turmas.
-- Gerenciar etapas catequéticas.
-- Publicar comunicados.
-- Disponibilizar conteúdos.
-- Gerar relatórios gerenciais.
-
----
-
-# Tecnologias
-
-## Frontend
-
-- React
-- TypeScript
-- Vite
-- Tailwind CSS
-- Shadcn/UI
-
-## Backend
-
-- Java 21
-- Spring Boot 3
-- Spring Security
-- Spring Data JPA
-- Hibernate
-- JWT
-
-## Banco de Dados
-
-- MySQL 8
-
-## Ferramentas
-
-- MySQL Workbench
-- Draw.io
-- DBeaver (opcional)
-- Postman
-- Git
-- GitHub
-
----
-
-# Estrutura do Projeto
+## Estrutura do repositório
 
 ```text
-catequese-system
-│
-├── backend
-│
-├── frontend
-│
-├── database
-│   ├── schema.sql
-│   ├── backups
-│
-├── docs
-│   ├── requisitos
-│   ├── casos-de-uso
-│   ├── diagrama-classes
-│   ├── der
-│
-└── README.md
+oficial-bom-pastor/
+├── catequese-bom-pastor-back/    API NestJS, schema Prisma, migrations, seeds e testes
+├── catequese-bom-pastor-front/   Aplicação React (SPA)
+└── docs/                         Arquitetura, operação e histórico de mudanças
 ```
 
----
+## Início rápido
 
-# Modelo de Permissões
+Pré-requisitos: Node.js 18+ (LTS), PostgreSQL 14+ (ou Docker) e Git.
 
-O sistema utiliza controle de acesso baseado em perfis (RBAC).
+```bash
+# Backend
+cd catequese-bom-pastor-back
+npm install
+cp .env.example .env          # ajuste DATABASE_URL, segredos JWT, SMTP e S3
+npm run prisma:deploy         # aplica as migrations existentes
+npm run start:dev             # http://localhost:3000  (Swagger em /api/docs)
 
-Tabelas principais:
-
-- usuario
-- perfil
-- usuario_perfil
-
-Perfis disponíveis:
-
-- RESPONSAVEL
-- CATEQUISTA
-- SECRETARIA
-- COORDENADOR
-
-Um usuário pode possuir mais de um perfil.
-
-Exemplo:
-
-```text
-João Silva
-├── CATEQUISTA
-└── COORDENADOR
+# Frontend (outro terminal)
+cd catequese-bom-pastor-front
+npm install
+npm run dev                   # http://localhost:5173
 ```
 
----
+Seeds, testes, migrations e implantação estão descritos em [docs/OPERACAO.md](docs/OPERACAO.md). Os seeds só rodam em bancos de desenvolvimento ou homologação, nunca no banco principal.
 
-# Banco de Dados
+## Qualidade
 
-O banco possui modelagem relacional baseada em:
+- Backend: `npm test` (unitários), `npm run test:e2e` (exige banco de testes), `npm run lint` e `npm run build`.
+- Frontend: `npm run lint` e `npm run build` (executa o type-check).
+- Regras de negócio sensíveis (permissões, frequência, matrícula) têm testes automatizados próprios.
 
-- Usuários e Perfis
-- Matrículas
-- Catequizandos
-- Etapas Catequéticas
-- Turmas
-- Conteúdo Catequético
-- Frequência
-- Reposições
-- Comunicação
-- Eventos
-- Sacramentos
+## Documentação
 
-Entidades principais:
+| Documento | Conteúdo |
+| --- | --- |
+| [docs/ARQUITETURA.md](docs/ARQUITETURA.md) | Autorização, perfis e permissões, regras de frequência, vínculo catequizando-turma e decisões de projeto em andamento. |
+| [docs/OPERACAO.md](docs/OPERACAO.md) | Ambiente, variáveis, migrations, seeds, testes, homologação e solução de problemas. |
+| [docs/CHANGELOG.md](docs/CHANGELOG.md) | Histórico de mudanças por entrega. |
+| [catequese-bom-pastor-back/README.md](catequese-bom-pastor-back/README.md) | Referência da API (autenticação, matrícula, rematrícula, áreas por perfil). |
+| [catequese-bom-pastor-front/README.md](catequese-bom-pastor-front/README.md) | Organização e convenções do frontend. |
 
-```text
-usuario
-perfil
-usuario_perfil
+## Licença
 
-responsavel
-catequista
-
-matricula
-documento
-
-catequizando
-
-etapa_catequetica
-turma
-turma_catequista
-
-conteudo_catequetico
-etapa_conteudo
-material_apoio
-disponibilizacao_conteudo
-encontro_catequetico
-
-frequencia
-justificativa
-
-reposicao
-catequizando_reposicao
-
-mensagem
-comunicado
-
-evento
-participacao_evento
-
-sacramento
-```
-
----
-
-# MVP (Primeira Entrega)
-
-### Módulos Prioritários
-
-- Matrículas.
-- Gestão documental.
-- Aprovação pela coordenação.
-- Cadastro de catequizandos.
-- Login e permissões.
-
----
-
-# Futuras Implementações
-
-- Notificações por e-mail.
-- Notificações push.
-- Aplicativo mobile.
-- QR Code para presença.
-- Dashboard estatístico.
-- Exportação de relatórios PDF.
-
----
-
-# Status do Projeto
-
-✅ Requisitos finalizados
-
-✅ Casos de Uso finalizados
-
-✅ Diagrama de Classes finalizado
-
-✅ DER finalizado
-
-✅ Banco de Dados modelado
-
-⏳ Backend em desenvolvimento
-
-⏳ Frontend em desenvolvimento
-
-⏳ MVP de matrículas
+MIT

@@ -1,4 +1,18 @@
-import { BadRequestException, Body, Controller, Delete, Get, Param, Patch, Post, Put, Query, UploadedFiles, UseGuards, UseInterceptors } from '@nestjs/common';
+import {
+  BadRequestException,
+  Body,
+  Controller,
+  Delete,
+  Get,
+  Param,
+  Patch,
+  Post,
+  Put,
+  Query,
+  UploadedFiles,
+  UseGuards,
+  UseInterceptors,
+} from '@nestjs/common';
 import { ApiBearerAuth, ApiBody, ApiConsumes, ApiOperation, ApiQuery, ApiTags } from '@nestjs/swagger';
 import { FileFieldsInterceptor } from '@nestjs/platform-express';
 import { CatequistasService } from './catequistas.service';
@@ -47,7 +61,10 @@ export class CatequistasController {
         aceiteTermoMissao: { type: 'boolean', example: true },
         sacramentos: { type: 'string', example: 'Batismo, Eucaristia e Crisma' },
         alergias: { type: 'string', example: 'Alergia a poeira' },
-        sobreVoce: { type: 'string', example: 'Participo da comunidade há vários anos e gostaria de servir na catequese.' },
+        sobreVoce: {
+          type: 'string',
+          example: 'Participo da comunidade há vários anos e gostaria de servir na catequese.',
+        },
         comprovanteResidencia: {
           type: 'string',
           format: 'binary',
@@ -91,8 +108,7 @@ export class CatequistasController {
       ...dto,
       comprovanteResidenciaBase64:
         this.fileToDataUrl(files?.comprovanteResidencia?.[0]) ?? dto.comprovanteResidenciaBase64,
-      documentoCpfBase64:
-        this.fileToDataUrl(files?.documentoCpf?.[0]) ?? dto.documentoCpfBase64,
+      documentoCpfBase64: this.fileToDataUrl(files?.documentoCpf?.[0]) ?? dto.documentoCpfBase64,
       comprovanteSacramentoBatismoBase64:
         this.fileToDataUrl(files?.comprovanteSacramentoBatismo?.[0]) ?? dto.comprovanteSacramentoBatismoBase64,
       comprovanteSacramentoEucaristiaBase64:
@@ -160,23 +176,13 @@ export class CatequistasController {
     @Body() dto: ApproveCatequistaInscricaoDto,
     @GetUser('id') adminId: string,
   ) {
-    return this.catequistasService.approveInscricao(
-      id,
-      adminId,
-      dto.observacoesAdmin,
-      dto.turmaId,
-      dto.categoriaTurma,
-    );
+    return this.catequistasService.approveInscricao(id, adminId, dto.observacoesAdmin, dto.turmaId, dto.categoriaTurma);
   }
 
   @Put('inscricoes/:id/reject')
   @Roles(USER_ROLES.ADMINISTRADOR)
   @ApiOperation({ summary: 'Reprovar inscrição de catequista (ADMIN only)' })
-  rejectInscricao(
-    @Param('id') id: string,
-    @Body() dto: RejectCatequistaInscricaoDto,
-    @GetUser('id') adminId: string,
-  ) {
+  rejectInscricao(@Param('id') id: string, @Body() dto: RejectCatequistaInscricaoDto, @GetUser('id') adminId: string) {
     return this.catequistasService.rejectInscricao(id, adminId, dto.observacoesAdmin);
   }
 

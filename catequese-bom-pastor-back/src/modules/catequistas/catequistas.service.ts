@@ -87,7 +87,10 @@ export class CatequistasService {
       { value: 'MATRIMONIO', field: dto.comprovanteSacramentoMatrimonioBase64, label: 'comprovante-matrimonio' },
     ];
     const selectedSacraments = new Set(
-      (dto.sacramentos ?? '').split(',').map((value) => value.trim().toUpperCase()).filter(Boolean),
+      (dto.sacramentos ?? '')
+        .split(',')
+        .map((value) => value.trim().toUpperCase())
+        .filter(Boolean),
     );
 
     for (const sacrament of sacramentDocuments) {
@@ -101,10 +104,7 @@ export class CatequistasService {
       'comprovante-residencia',
     );
 
-    const documentoCpfUrl = await this.resolveDocumentLocation(
-      dto.documentoCpfBase64,
-      'documento-cpf',
-    );
+    const documentoCpfUrl = await this.resolveDocumentLocation(dto.documentoCpfBase64, 'documento-cpf');
     const comprovantesSacramentos = Object.fromEntries(
       await Promise.all(
         sacramentDocuments
@@ -170,14 +170,16 @@ export class CatequistasService {
       this.prisma.inscricaoCatequista.count({ where }),
     ]);
 
-    const results = await Promise.all(inscricoes.map(async (inscricao) => {
-      if (inscricao.status !== 'APPROVED') return { ...inscricao, needsPasswordSetup: false };
-      const catequista = await this.prisma.catequista.findUnique({
-        where: { email: inscricao.email },
-        select: { primeiroAcesso: true },
-      });
-      return { ...inscricao, needsPasswordSetup: Boolean(catequista?.primeiroAcesso) };
-    }));
+    const results = await Promise.all(
+      inscricoes.map(async (inscricao) => {
+        if (inscricao.status !== 'APPROVED') return { ...inscricao, needsPasswordSetup: false };
+        const catequista = await this.prisma.catequista.findUnique({
+          where: { email: inscricao.email },
+          select: { primeiroAcesso: true },
+        });
+        return { ...inscricao, needsPasswordSetup: Boolean(catequista?.primeiroAcesso) };
+      }),
+    );
 
     return {
       total,
@@ -327,7 +329,8 @@ export class CatequistasService {
   async resendPasswordSetupInvite(id: string) {
     const inscricao = await this.prisma.inscricaoCatequista.findUnique({ where: { id } });
     if (!inscricao) throw new NotFoundException('Inscricao de catequista not found');
-    if (inscricao.status !== 'APPROVED') throw new BadRequestException('A inscrição precisa estar aprovada para reenviar o convite.');
+    if (inscricao.status !== 'APPROVED')
+      throw new BadRequestException('A inscrição precisa estar aprovada para reenviar o convite.');
 
     const catequista = await this.prisma.catequista.findUnique({ where: { email: inscricao.email } });
     if (!catequista) throw new NotFoundException('Catequista não encontrado');
@@ -434,7 +437,9 @@ export class CatequistasService {
       throw new BadRequestException('Documento invalido. Envie arquivo em formato data URL base64.');
     }
 
-    return String(dataUrlMatch[1] || '').toLowerCase().trim();
+    return String(dataUrlMatch[1] || '')
+      .toLowerCase()
+      .trim();
   }
 
   private async ensureCatequistaEmailAvailable(email: string, currentId?: string) {

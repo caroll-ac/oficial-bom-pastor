@@ -1,8 +1,4 @@
-import {
-  Injectable,
-  BadRequestException,
-  ForbiddenException,
-} from '@nestjs/common';
+import { Injectable, BadRequestException, ForbiddenException } from '@nestjs/common';
 import { PrismaService } from '../../common/prisma/prisma.service';
 import { SendMensagemDto, ListMensagensQueryDto } from './dto/comunicacao.dto';
 import { USER_ROLES } from '../../common/constants/user-roles';
@@ -114,7 +110,8 @@ export class ComunicacaoService {
       select: { id: true, nome: true, email: true },
     });
 
-    const result: { tipo: DestinatarioTipo; label: string; usuarios: { id: string; nome: string; email: string }[] }[] = [];
+    const result: { tipo: DestinatarioTipo; label: string; usuarios: { id: string; nome: string; email: string }[] }[] =
+      [];
 
     if (responsaveisMap.size > 0) {
       result.push({
@@ -180,7 +177,8 @@ export class ComunicacaoService {
       }
     }
 
-    const result: { tipo: DestinatarioTipo; label: string; usuarios: { id: string; nome: string; email: string }[] }[] = [];
+    const result: { tipo: DestinatarioTipo; label: string; usuarios: { id: string; nome: string; email: string }[] }[] =
+      [];
 
     if (catequistasMap.size > 0) {
       result.push({
@@ -201,11 +199,7 @@ export class ComunicacaoService {
     return result;
   }
 
-  async sendMessage(
-    userId: string,
-    userRole: string,
-    dto: SendMensagemDto,
-  ) {
+  async sendMessage(userId: string, userRole: string, dto: SendMensagemDto) {
     const remetenteTipo = this.mapRoleToTipo(userRole);
 
     await this.validateSendingPermission(userId, userRole, dto);
@@ -238,11 +232,7 @@ export class ComunicacaoService {
     return mensagem;
   }
 
-  private async validateSendingPermission(
-    userId: string,
-    userRole: string,
-    dto: SendMensagemDto,
-  ) {
+  private async validateSendingPermission(userId: string, userRole: string, dto: SendMensagemDto) {
     if (userRole === USER_ROLES.ADMINISTRADOR) {
       return; // Admin pode enviar para qualquer um
     }
@@ -286,9 +276,7 @@ export class ComunicacaoService {
         const allValid = dto.destinatariosIds.every((id) => responsaveisValidosIds.has(id));
 
         if (!allValid) {
-          throw new ForbiddenException(
-            'Você só pode enviar mensagens para responsáveis das suas turmas',
-          );
+          throw new ForbiddenException('Você só pode enviar mensagens para responsáveis das suas turmas');
         }
         return;
       }
@@ -331,9 +319,7 @@ export class ComunicacaoService {
 
         const allValid = dto.destinatariosIds.every((id) => catequistasValidosIds.has(id));
         if (!allValid) {
-          throw new ForbiddenException(
-            'Você só pode enviar mensagens para catequistas das turmas dos seus filhos',
-          );
+          throw new ForbiddenException('Você só pode enviar mensagens para catequistas das turmas dos seus filhos');
         }
         return;
       }
@@ -341,10 +327,7 @@ export class ComunicacaoService {
     }
   }
 
-  private async buildDestinatarios(
-    userRole: string,
-    dto: SendMensagemDto,
-  ): Promise<DestinatarioEntry[]> {
+  private async buildDestinatarios(userRole: string, dto: SendMensagemDto): Promise<DestinatarioEntry[]> {
     if (dto.destinatarioTipo === DestinatarioTipo.TURMA) {
       // Enviar para todos os responsáveis e catequistas da turma
       const turma = await this.prisma.turma.findUnique({
@@ -390,11 +373,7 @@ export class ComunicacaoService {
     }));
   }
 
-  async listMessages(
-    userId: string,
-    userRole: string,
-    query: ListMensagensQueryDto,
-  ) {
+  async listMessages(userId: string, userRole: string, query: ListMensagensQueryDto) {
     const page = parseInt(query.page || '1', 10);
     const limit = Math.min(parseInt(query.limit || '20', 10), 100);
     const skip = (page - 1) * limit;
@@ -558,10 +537,7 @@ export class ComunicacaoService {
     }
   }
 
-  private async createNotificationsForMensagem(
-    mensagem: any,
-    destinatarios: DestinatarioEntry[],
-  ) {
+  private async createNotificationsForMensagem(mensagem: any, destinatarios: DestinatarioEntry[]) {
     const notifications = destinatarios.map((d) => ({
       usuarioTipo: d.tipo,
       usuarioId: d.id,

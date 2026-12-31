@@ -1,3 +1,4 @@
+import './common/utils/bigint-json';
 import { NestFactory } from '@nestjs/core';
 import { ValidationPipe } from '@nestjs/common';
 import { SwaggerModule, DocumentBuilder } from '@nestjs/swagger';
@@ -9,7 +10,9 @@ async function bootstrap() {
   const isDevelopment = (process.env.NODE_ENV || 'development') !== 'production';
 
   const frontendUrls = process.env.FRONTEND_URLS
-    ? process.env.FRONTEND_URLS.split(',').map((url) => url.trim()).filter(Boolean)
+    ? process.env.FRONTEND_URLS.split(',')
+        .map((url) => url.trim())
+        .filter(Boolean)
     : [];
 
   const allowedOrigins = frontendUrls.length

@@ -10,7 +10,7 @@ describe('RolesGuard', () => {
   const guard = new RolesGuard(reflector);
   const handler = () => undefined;
   const controller = class {};
-  const context = (user?: { perfis: string[] }): ExecutionContext => ({
+  const context = (user?: { perfis: string[]; role?: string }): ExecutionContext => ({
     getHandler: jest.fn().mockReturnValue(handler),
     getClass: jest.fn().mockReturnValue(controller),
     getArgs: jest.fn(),
@@ -37,6 +37,43 @@ describe('RolesGuard', () => {
     expect(guard.canActivate(context({ perfis: [USER_ROLES.RESPONSAVEL, USER_ROLES.COORDENADOR] }))).toBe(true);
     expect(() => guard.canActivate(context({ perfis: [USER_ROLES.RESPONSAVEL] }))).toThrow(ForbiddenException);
     expect(() => guard.canActivate(context())).toThrow(ForbiddenException);
+  });
+
+  const reqUser = (perfis: string[]) => {
+    const user: { perfis: string[]; role?: string } = { perfis };
+    return user;
+  };
+
+  it('define como papel da requisição o perfil real mais privilegiado aceito pela rota', () => {
+    Reflect.defineMetadata(ROLES_KEY, [USER_ROLES.CATEQUISTA, USER_ROLES.COORDENADOR], handler);
+    const user = reqUser([USER_ROLES.RESPONSAVEL, USER_ROLES.CATEQUISTA, USER_ROLES.COORDENADOR]);
+    expect(guard.canActivate(context(user))).toBe(true);
+    expect(user.role).toBe(USER_ROLES.COORDENADOR);
+  });
+
+  it('não eleva privilégio: o papel nunca é um perfil que o usuário não possui', () => {
+    Reflect.defineMetadata(ROLES_KEY, [USER_ROLES.CATEQUISTA], handler);
+    const user = reqUser([USER_ROLES.RESPONSAVEL, USER_ROLES.CATEQUISTA]);
+    guard.canActivate(context(user));
+    expect(user.role).toBe(USER_ROLES.CATEQUISTA);
+
+    Reflect.defineMetadata(ROLES_KEY, [USER_ROLES.ADMINISTRADOR, USER_ROLES.COORDENADOR], handler);
+    const semAcesso = reqUser([USER_ROLES.RESPONSAVEL, USER_ROLES.CATEQUISTA]);
+    expect(() => guard.canActivate(context(semAcesso))).toThrow(ForbiddenException);
+    expect(semAcesso.role).toBeUndefined();
+  });
+
+  it('em rota sem @Roles, usuário com vários perfis recebe o mais privilegiado entre os que possui', () => {
+    const user = reqUser([USER_ROLES.RESPONSAVEL, USER_ROLES.CATEQUISTA]);
+    expect(guard.canActivate(context(user))).toBe(true);
+    expect(user.role).toBe(USER_ROLES.CATEQUISTA);
+  });
+
+  it('usuário de perfil único mantém o próprio papel', () => {
+    Reflect.defineMetadata(ROLES_KEY, [USER_ROLES.RESPONSAVEL, USER_ROLES.CATEQUISTA], handler);
+    const user = reqUser([USER_ROLES.RESPONSAVEL]);
+    guard.canActivate(context(user));
+    expect(user.role).toBe(USER_ROLES.RESPONSAVEL);
   });
 
   it('mantém rotas públicas acessíveis', () => {

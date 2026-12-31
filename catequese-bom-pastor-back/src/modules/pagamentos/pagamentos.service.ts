@@ -65,15 +65,21 @@ export class PagamentosService {
 
     const total = pagamentos.reduce((acc, p) => acc + p.valor, 0);
 
-    const porMetodo = pagamentos.reduce((acc, p) => {
-      acc[p.metodo] = (acc[p.metodo] || 0) + p.valor;
-      return acc;
-    }, {} as Record<string, number>);
+    const porMetodo = pagamentos.reduce(
+      (acc, p) => {
+        acc[p.metodo] = (acc[p.metodo] || 0) + p.valor;
+        return acc;
+      },
+      {} as Record<string, number>,
+    );
 
-    const porStatus = pagamentos.reduce((acc, p) => {
-      acc[p.status] = (acc[p.status] || 0) + p.valor;
-      return acc;
-    }, {} as Record<string, number>);
+    const porStatus = pagamentos.reduce(
+      (acc, p) => {
+        acc[p.status] = (acc[p.status] || 0) + p.valor;
+        return acc;
+      },
+      {} as Record<string, number>,
+    );
 
     return { total, porMetodo, porStatus, count: pagamentos.length };
   }

@@ -1,14 +1,17 @@
+import './common/utils/bigint-json';
 import { Module } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
-import { APP_GUARD } from '@nestjs/core';
+import { APP_FILTER, APP_GUARD } from '@nestjs/core';
+import { VinculoTurmaExceptionFilter } from './modules/vinculos-turma/vinculo-turma.filter';
 import { ThrottlerModule } from '@nestjs/throttler';
 import { PrismaModule } from './common/prisma/prisma.module';
 import { RolesGuard } from './common/guards/roles.guard';
+import { CurrentUserGuard } from './common/guards/current-user.guard';
 import { AuthModule } from './modules/auth/auth.module';
 import { JwtAuthGuard } from './modules/auth/guards/jwt-auth.guard';
-// import { TurmasModule } from './modules/turmas/turmas.module';
-// import { CatequizandosModule } from './modules/alunos/alunos.module';
-// import { ResponsaveisModule } from './modules/responsaveis/responsaveis.module';
+import { TurmasModule } from './modules/turmas/turmas.module';
+import { CatequizandosModule } from './modules/alunos/alunos.module';
+import { ResponsaveisModule } from './modules/responsaveis/responsaveis.module';
 // import { InscricoesModule } from './modules/inscricoes/inscricoes.module';
 // import { PagamentosModule } from './modules/pagamentos/pagamentos.module';
 // import { MateriaisModule } from './modules/materiais/materiais.module';
@@ -27,6 +30,12 @@ import { JwtAuthGuard } from './modules/auth/guards/jwt-auth.guard';
 import { MatriculaModule } from './modules/matricula/matricula.module';
 import { DocumentoModule } from './modules/documento/documento.module';
 import { RenovacoesModule } from './modules/renovacoes/renovacoes.module';
+import { AreaResponsavelModule } from './modules/area-responsavel/area-responsavel.module';
+import { AreaCatequistaModule } from './modules/area-catequista/area-catequista.module';
+import { UsersModule } from './modules/users/users.module';
+import { FrequenciaModule } from './modules/frequencia/frequencia.module';
+import { EncontrosModule } from './modules/encontros/encontros.module';
+import { PortalModule } from './modules/portal/portal.module';
 
 @Module({
   imports: [
@@ -51,9 +60,15 @@ import { RenovacoesModule } from './modules/renovacoes/renovacoes.module';
     MatriculaModule,
     DocumentoModule,
     RenovacoesModule,
-    // TurmasModule,
-    // CatequizandosModule,
-    // ResponsaveisModule,
+    AreaResponsavelModule,
+    AreaCatequistaModule,
+    UsersModule,
+    FrequenciaModule,
+    EncontrosModule,
+    TurmasModule,
+    CatequizandosModule,
+    ResponsaveisModule,
+    PortalModule,
     // InscricoesModule,
     // PagamentosModule,
     // MateriaisModule,
@@ -71,9 +86,14 @@ import { RenovacoesModule } from './modules/renovacoes/renovacoes.module';
     // NotificacoesModule,
   ],
   providers: [
+    { provide: APP_FILTER, useClass: VinculoTurmaExceptionFilter },
     {
       provide: APP_GUARD,
       useClass: JwtAuthGuard,
+    },
+    {
+      provide: APP_GUARD,
+      useClass: CurrentUserGuard,
     },
     {
       provide: APP_GUARD,

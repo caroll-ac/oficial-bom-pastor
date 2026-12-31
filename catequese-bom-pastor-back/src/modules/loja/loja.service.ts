@@ -158,12 +158,9 @@ export class ItensLojaService {
     const retiradaAte = new Date();
     retiradaAte.setDate(retiradaAte.getDate() + 7);
 
-    const itensDescricao = linhas
-      .map((linha) => `${linha.quantidade}x ${linha.item.nome}`)
-      .join(', ');
+    const itensDescricao = linhas.map((linha) => `${linha.quantidade}x ${linha.item.nome}`).join(', ');
 
     if (admins.length > 0) {
-
       await this.prisma.notificacao.createMany({
         data: admins.map((admin) => ({
           usuarioTipo: DestinatarioTipo.ADMINISTRADOR,
@@ -189,11 +186,13 @@ export class ItensLojaService {
           `Total: R$ ${total.toFixed(2)}`,
           'O comprovante PIX esta anexado a este email.',
         ].join('\n'),
-        attachments: [{
-          filename: `comprovante-${reserva.id}.${mimeType === 'application/pdf' ? 'pdf' : 'jpg'}`,
-          content: comprovantePagamento.buffer,
-          contentType: mimeType,
-        }],
+        attachments: [
+          {
+            filename: `comprovante-${reserva.id}.${mimeType === 'application/pdf' ? 'pdf' : 'jpg'}`,
+            content: comprovantePagamento.buffer,
+            contentType: mimeType,
+          },
+        ],
       });
     }
 
@@ -276,7 +275,7 @@ export class ItensLojaService {
 
     const [itens, total] = await Promise.all([
       this.prisma.lojaItem.findMany({
-        orderBy: { criadoEm: 'desc' }, 
+        orderBy: { criadoEm: 'desc' },
         take: safeLimit,
         skip: safeOffset,
       }),

@@ -23,10 +23,12 @@ interface AuthContextType {
   role: UserRole | null;
   user: User | null;
   isAuthenticated: boolean;
+  isLoading: boolean;
   accessToken: string | null;
-  login: (role: string, accessToken: string, refreshToken: string, user: AuthUserInput) => void;
+  login: (role: string | undefined, accessToken: string, refreshToken: string, user: AuthUserInput) => UserRole;
   logout: () => void;
-  getAuthHeader: () => { Authorization: string } | {};
+  updateUserName: (nome: string) => void;
+  getAuthHeader: () => Record<string, string>;
 }
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
@@ -79,6 +81,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [role, setRole] = useState<UserRole | null>(null);
   const [user, setUser] = useState<User | null>(null);
   const [isAuthenticated, setIsAuthenticated] = useState(false);
+  const [isLoading, setIsLoading] = useState(true);
   const [accessToken, setAccessToken] = useState<string | null>(null);
 
   // Recupera os dados do localStorage ao carregar
@@ -109,10 +112,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         localStorage.removeItem("user");
       }
     }
+    setIsLoading(false);
   }, []);
 
-  const login = (newRole: string, newAccessToken: string, refreshToken: string, newUser: AuthUserInput) => {
-    const normalizedRole = normalizeRole(newRole) || "responsavel";
+  const login = (newRole: string | undefined, newAccessToken: string, refreshToken: string, newUser: AuthUserInput): UserRole => {
+    const normalizedRole = normalizeRole(newRole) || newUser.perfis?.map(normalizeRole).find((perfil) => perfil !== null);
+    if (!normalizedRole) {
+      throw new Error("A conta não possui um perfil de acesso válido.");
+    }
     const normalizedUserRole = normalizeRole(newUser?.role) || normalizedRole;
     const normalizedUser: User = {
       ...newUser,
@@ -128,6 +135,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     localStorage.setItem("accessToken", newAccessToken);
     localStorage.setItem("refreshToken", refreshToken);
     localStorage.setItem("user", JSON.stringify(normalizedUser));
+    return normalizedRole;
   };
 
   const logout = () => {
@@ -150,8 +158,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return {};
   };
 
+  const updateUserName = (nome: string) => {
+    setUser((current) => {
+      if (!current) return current;
+      const updated = { ...current, nome };
+      localStorage.setItem("user", JSON.stringify(updated));
+      return updated;
+    });
+  };
+
   return (
-    <AuthContext.Provider value={{ role, user, isAuthenticated, accessToken, login, logout, getAuthHeader }}>
+    <AuthContext.Provider value={{ role, user, isAuthenticated, isLoading, accessToken, login, logout, getAuthHeader, updateUserName }}>
       {children}
     </AuthContext.Provider>
   );

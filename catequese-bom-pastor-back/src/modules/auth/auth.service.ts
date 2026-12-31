@@ -58,7 +58,12 @@ export class AuthService {
       throw new UnauthorizedException('Refresh token inválido');
     }
 
-    if (!payload || payload.tokenUse !== 'refresh' || typeof payload.sub !== 'string' || !/^[1-9]\d*$/.test(payload.sub)) {
+    if (
+      !payload ||
+      payload.tokenUse !== 'refresh' ||
+      typeof payload.sub !== 'string' ||
+      !/^[1-9]\d*$/.test(payload.sub)
+    ) {
       throw new UnauthorizedException('Refresh token inválido');
     }
     const usuario = await this.prisma.usuario.findUnique({
@@ -153,7 +158,10 @@ export class AuthService {
       try {
         await this.sendPasswordSetupEmail(usuario, TipoPasswordSetup.RESET_SENHA, false);
       } catch (error) {
-        this.logger.error('Falha ao enviar e-mail de recuperação de senha.', error instanceof Error ? error.stack : String(error));
+        this.logger.error(
+          'Falha ao enviar e-mail de recuperação de senha.',
+          error instanceof Error ? error.stack : String(error),
+        );
       }
     }
     return { message: 'Se o e-mail estiver cadastrado, enviaremos instruções para redefinir a senha.' };
@@ -163,7 +171,12 @@ export class AuthService {
     return this.applyPasswordSetup(token, novaSenha, novaSenha, TipoPasswordSetup.RESET_SENHA);
   }
 
-  private async applyPasswordSetup(token: string, senha: string, confirmacao: string, tipoEsperado?: TipoPasswordSetup) {
+  private async applyPasswordSetup(
+    token: string,
+    senha: string,
+    confirmacao: string,
+    tipoEsperado?: TipoPasswordSetup,
+  ) {
     if (senha !== confirmacao) {
       throw new BadRequestException('As senhas não coincidem.');
     }
@@ -211,7 +224,9 @@ export class AuthService {
       include: { usuario: true },
     });
     if (
-      !setupToken || setupToken.usadoEm || setupToken.expiraEm <= new Date() ||
+      !setupToken ||
+      setupToken.usadoEm ||
+      setupToken.expiraEm <= new Date() ||
       setupToken.usuario.ativo !== true ||
       (setupToken.tipo === TipoPasswordSetup.PRIMEIRO_ACESSO && !setupToken.usuario.primeiroAcesso) ||
       (setupToken.tipo !== TipoPasswordSetup.PRIMEIRO_ACESSO && setupToken.tipo !== TipoPasswordSetup.RESET_SENHA) ||
@@ -234,40 +249,38 @@ export class AuthService {
     const setupToken = await this.prisma.passwordSetupToken.create({
       data: { usuarioId: usuario.id, tokenHash, expiraEm, tipo },
     });
-    try {
-      const frontendUrl = this.configService.get<string>('FRONTEND_URL') ??
-        this.configService.get<string>('FRONTEND_URLS')?.split(',')[0]?.trim() ??
-        'http://localhost:8080';
-      const setupUrl = new URL('/criar-senha', frontendUrl);
-      setupUrl.searchParams.set('token', rawToken);
-      const isReset = tipo === TipoPasswordSetup.RESET_SENHA;
-      const action = isReset ? 'redefinir sua senha' : 'criar sua senha de acesso';
-      const approval = matriculaAprovada ? 'A coordenação aprovou a matrícula. ' : '';
-      const text = `Olá, ${usuario.nome}.\n\n${approval}Use o link abaixo para ${action}:\n${setupUrl}\n\nO link expira em 24 horas e só pode ser usado uma vez. Se você não solicitou esta ação, ignore esta mensagem.`;
-      const delivery = await this.mailerService.sendMail({
+    const frontendUrl =
+      this.configService.get<string>('FRONTEND_URL') ??
+      this.configService.get<string>('FRONTEND_URLS')?.split(',')[0]?.trim() ??
+      'http://localhost:8080';
+    const setupUrl = new URL('/criar-senha', frontendUrl);
+    setupUrl.searchParams.set('token', rawToken);
+    const isReset = tipo === TipoPasswordSetup.RESET_SENHA;
+    const action = isReset ? 'redefinir sua senha' : 'criar sua senha de acesso';
+    const approval = matriculaAprovada ? 'A coordenação aprovou a matrícula. ' : '';
+    const text = `Olá, ${usuario.nome}.\n\n${approval}Use o link abaixo para ${action}:\n${setupUrl}\n\nO link expira em 24 horas e só pode ser usado uma vez. Se você não solicitou esta ação, ignore esta mensagem.`;
+    const delivery = await this.mailerService.sendMail(
+      {
         to: [usuario.email],
-        subject: isReset ? 'Redefina sua senha | Catequese Bom Pastor' : matriculaAprovada ? 'Matrícula aprovada | Catequese Bom Pastor' : 'Crie sua senha de acesso | Catequese Bom Pastor',
+        subject: isReset
+          ? 'Redefina sua senha | Catequese Bom Pastor'
+          : matriculaAprovada
+            ? 'Matrícula aprovada | Catequese Bom Pastor'
+            : 'Crie sua senha de acesso | Catequese Bom Pastor',
         text,
         html: `<p>Olá, ${this.escapeHtml(usuario.nome)}.</p><p>${approval}Use o link abaixo para ${action}:</p><p><a href="${this.escapeHtml(setupUrl.toString())}">Definir senha</a></p><p>O link expira em 24 horas e só pode ser usado uma vez.</p>`,
-      }, { requireDelivery });
-      if (delivery?.skipped) {
-        this.logger.warn('E-mail de definição de senha não enviado: SMTP não configurado.');
-        await this.prisma.passwordSetupToken.delete({ where: { id: setupToken.id } });
-        return { emailSent: false, email: usuario.email };
-      }
-      await this.prisma.passwordSetupToken.updateMany({
-        where: { usuarioId: usuario.id, tipo, usadoEm: null, id: { not: setupToken.id } },
-        data: { usadoEm: new Date() },
-      });
-      return { emailSent: true, email: usuario.email, expiresAt: expiraEm };
-    } catch (error) {
-      try {
-        await this.prisma.passwordSetupToken.delete({ where: { id: setupToken.id } });
-      } catch (cleanupError) {
-        this.logger.error('Falha ao remover token após erro de envio.', cleanupError instanceof Error ? cleanupError.stack : String(cleanupError));
-      }
-      throw error;
+      },
+      { requireDelivery },
+    );
+    if (delivery?.skipped) {
+      this.logger.warn('E-mail de definição de senha não enviado: SMTP não configurado.');
+      return { emailSent: false, email: usuario.email };
     }
+    await this.prisma.passwordSetupToken.updateMany({
+      where: { usuarioId: usuario.id, tipo, usadoEm: null, id: { not: setupToken.id } },
+      data: { usadoEm: new Date() },
+    });
+    return { emailSent: true, email: usuario.email, expiresAt: expiraEm };
   }
 
   private async findActiveUser(userId: string) {
@@ -313,26 +326,42 @@ export class AuthService {
   private generateTokens(sub: string, email: string, perfis: UserRole[]) {
     const claims = { sub, email, perfis };
     return {
-      accessToken: this.jwtService.sign({ ...claims, tokenUse: 'access' }, {
-        secret: this.configService.get<string>('JWT_SECRET'),
-        expiresIn: this.configService.get<string>('JWT_EXPIRATION') || '15m',
-      }),
-      refreshToken: this.jwtService.sign({ ...claims, tokenUse: 'refresh' }, {
-        secret: this.configService.get<string>('JWT_REFRESH_SECRET'),
-        expiresIn: this.configService.get<string>('JWT_REFRESH_EXPIRATION') || '7d',
-      }),
+      accessToken: this.jwtService.sign(
+        { ...claims, tokenUse: 'access' },
+        {
+          secret: this.configService.get<string>('JWT_SECRET'),
+          expiresIn: this.configService.get<string>('JWT_EXPIRATION') || '15m',
+        },
+      ),
+      refreshToken: this.jwtService.sign(
+        { ...claims, tokenUse: 'refresh' },
+        {
+          secret: this.configService.get<string>('JWT_REFRESH_SECRET'),
+          expiresIn: this.configService.get<string>('JWT_REFRESH_EXPIRATION') || '7d',
+        },
+      ),
     };
   }
 
   private assertStrongPassword(password: string) {
     if (!/^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[^A-Za-z0-9]).{12,}$/.test(password)) {
-      throw new BadRequestException('A senha deve ter ao menos 12 caracteres, com maiúscula, minúscula, número e símbolo.');
+      throw new BadRequestException(
+        'A senha deve ter ao menos 12 caracteres, com maiúscula, minúscula, número e símbolo.',
+      );
     }
   }
 
   private escapeHtml(value: string) {
-    return value.replace(/[&<>"']/g, (character) => ({
-      '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
-    })[character]);
+    return value.replace(
+      /[&<>"']/g,
+      (character) =>
+        ({
+          '&': '&amp;',
+          '<': '&lt;',
+          '>': '&gt;',
+          '"': '&quot;',
+          "'": '&#39;',
+        })[character],
+    );
   }
 }

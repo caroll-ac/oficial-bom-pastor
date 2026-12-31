@@ -48,7 +48,9 @@ export class MailerService {
   async sendMail(params: SendMailParams, options: SendMailOptions = {}) {
     if (!this.transporter) {
       if (options.requireDelivery) {
-        throw new ServiceUnavailableException('O envio de e-mails não está configurado. Configure o SMTP e tente novamente.');
+        throw new ServiceUnavailableException(
+          'O envio de e-mails não está configurado. Configure o SMTP e tente novamente.',
+        );
       }
       return { skipped: true };
     }

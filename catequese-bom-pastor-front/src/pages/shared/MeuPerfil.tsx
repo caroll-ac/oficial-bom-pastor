@@ -1,19 +1,15 @@
 import { useEffect, useState } from "react";
-import { Link, useLocation } from "react-router-dom";
-import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { SidebarNav } from "@/components/layout/SidebarNav";
-import { SidebarUser } from "@/components/layout/SidebarUser";
+import { DashboardShell } from "@/components/layout/DashboardShell";
 import { useAuth } from "@/contexts/AuthContext";
-import { usePersistentSidebar } from "@/hooks/usePersistentSidebar";
 import { useToast } from "@/hooks/use-toast";
 import { api } from "@/lib/api";
 import { API_ROUTES } from "@/lib/routes";
 import { ADMIN_NAV_ITEMS, CATECHIST_NAV_ITEMS, COORDENADOR_NAV_ITEMS, PARENT_NAV_ITEMS, SECRETARIA_NAV_ITEMS } from "@/lib/sidebarNavItems";
-import { Camera, Cross, Loader2, LogOut, Menu, Save, Trash2, UserRound } from "lucide-react";
+import { Loader2, Save } from "lucide-react";
 
 type ProfileData = {
   id: string;
@@ -24,31 +20,19 @@ type ProfileData = {
   criadoEm: string;
 };
 
-const IMAGE_TYPES = ["image/jpeg", "image/png", "image/webp"];
-const MAX_PHOTO_SIZE = 5 * 1024 * 1024;
 const STRONG_PASSWORD = /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[^A-Za-z0-9]).{12,}$/;
 
-function getInitials(name: string) {
-  return name.trim().split(/\s+/).slice(0, 2).map((part) => part[0]?.toUpperCase() ?? "").join("") || "U";
-}
-
 export default function MeuPerfil() {
-  const { role, logout } = useAuth();
-  const location = useLocation();
-  const { sidebarOpen, toggleSidebar, setSidebarOpen } = usePersistentSidebar();
+  const { role, updateUserName } = useAuth();
   const { toast } = useToast();
   const [profile, setProfile] = useState<ProfileData | null>(null);
   const [nome, setNome] = useState("");
   const [telefone, setTelefone] = useState("");
-  const [fotoFile, setFotoFile] = useState<File | null>(null);
-  const [fotoPreview, setFotoPreview] = useState<string | null>(null);
-  const [removerFoto, setRemoverFoto] = useState(false);
   const [senhaAtual, setSenhaAtual] = useState("");
   const [novaSenha, setNovaSenha] = useState("");
   const [confirmacaoNovaSenha, setConfirmacaoNovaSenha] = useState("");
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
-  const [photoError, setPhotoError] = useState("");
 
   const navigationItems = role === "admin"
     ? ADMIN_NAV_ITEMS
@@ -70,7 +54,6 @@ export default function MeuPerfil() {
         setProfile(payload);
         setNome(payload.nome ?? "");
         setTelefone(payload.telefone ?? "");
-        setFotoPreview(payload.fotoUrl ?? null);
       })
       .catch((error: unknown) => {
         if (!active) return;
@@ -86,33 +69,6 @@ export default function MeuPerfil() {
 
     return () => { active = false; };
   }, [toast]);
-
-  useEffect(() => () => {
-    if (fotoPreview?.startsWith("blob:")) URL.revokeObjectURL(fotoPreview);
-  }, [fotoPreview]);
-
-  const handlePhotoChange = (file?: File) => {
-    setPhotoError("");
-    if (!file) return;
-    if (!IMAGE_TYPES.includes(file.type)) {
-      setPhotoError("Escolha uma imagem JPG, PNG ou WEBP.");
-      return;
-    }
-    if (file.size > MAX_PHOTO_SIZE) {
-      setPhotoError("A foto deve ter no máximo 5 MB.");
-      return;
-    }
-    setFotoFile(file);
-    setFotoPreview(URL.createObjectURL(file));
-    setRemoverFoto(false);
-  };
-
-  const handleRemovePhoto = () => {
-    setFotoFile(null);
-    setFotoPreview(null);
-    setRemoverFoto(Boolean(profile?.fotoUrl));
-    setPhotoError("");
-  };
 
   const handleSave = async (event: React.FormEvent) => {
     event.preventDefault();
@@ -140,8 +96,6 @@ export default function MeuPerfil() {
     const formData = new FormData();
     formData.append("nome", nome.trim());
     formData.append("telefone", telefone.trim());
-    formData.append("removerFoto", String(removerFoto));
-    if (fotoFile) formData.append("fotoPerfil", fotoFile);
     if (changingPassword) {
       formData.append("senhaAtual", senhaAtual);
       formData.append("novaSenha", novaSenha);
@@ -157,13 +111,10 @@ export default function MeuPerfil() {
       setProfile(payload);
       setNome(payload.nome ?? "");
       setTelefone(payload.telefone ?? "");
-      setFotoFile(null);
-      setFotoPreview(payload.fotoUrl ?? null);
-      setRemoverFoto(false);
+      updateUserName(payload.nome);
       setSenhaAtual("");
       setNovaSenha("");
       setConfirmacaoNovaSenha("");
-      window.dispatchEvent(new Event("profile-updated"));
       toast({ title: "Perfil atualizado", description: "Suas alterações foram salvas." });
     } catch (error: unknown) {
       toast({
@@ -177,52 +128,11 @@ export default function MeuPerfil() {
   };
 
   return (
-    <div className={`flex min-h-screen bg-background transition-[padding] duration-300 ${sidebarOpen ? "lg:pl-64" : "lg:pl-0"}`}>
-      <aside className={`fixed inset-y-0 left-0 z-50 w-64 transform border-r bg-card transition-transform duration-300 ${sidebarOpen ? "translate-x-0" : "-translate-x-full"}`}>
-        <div className="flex h-full flex-col">
-          <div className="flex h-16 items-center justify-between border-b px-4">
-            <Link to="/" className="flex items-center gap-2">
-              <div className="flex h-10 w-10 items-center justify-center rounded-full bg-primary">
-                <Cross className="h-5 w-5 text-primary-foreground" />
-              </div>
-              <span className="font-display text-lg font-semibold">Catequese</span>
-            </Link>
-            <Button variant="ghost" size="icon" onClick={toggleSidebar} aria-label="Fechar menu">
-              <Menu className="h-5 w-5" />
-            </Button>
-          </div>
-          <SidebarUser />
-          <SidebarNav items={navigationItems} pathname={location.pathname} />
-          <div className="border-t p-4">
-            <Button variant="nav" className="w-full justify-start text-destructive hover:bg-destructive/10 hover:text-destructive" onClick={logout}>
-              <LogOut className="mr-3 h-4 w-4" /> Sair
-            </Button>
-          </div>
-        </div>
-      </aside>
-
-      {sidebarOpen && <div className="fixed inset-0 z-40 bg-foreground/50 lg:hidden" onClick={() => setSidebarOpen(false)} />}
-
-      <div className="min-w-0 flex-1">
-        <header className="sticky top-0 z-30 border-b bg-card">
-          <div className="flex h-16 items-center gap-4 px-4">
-            <Button variant="ghost" size="icon" className={sidebarOpen ? "lg:hidden" : ""} onClick={toggleSidebar} aria-label="Abrir menu">
-              <Menu className="h-5 w-5" />
-            </Button>
-            <h1 className="font-semibold">Meu perfil</h1>
-          </div>
-        </header>
-
-        <main className="p-4 md:p-6 lg:p-8">
-          <div className="mx-auto max-w-3xl space-y-6">
-            <div>
-              <h2 className="text-2xl font-bold">Meu perfil</h2>
-              <p className="text-sm text-muted-foreground">Atualize seus dados e sua foto de perfil.</p>
-            </div>
-
+    <DashboardShell items={navigationItems} title="Meu perfil" description="Atualize seus dados e sua senha.">
+      <div className="mx-auto w-full max-w-3xl space-y-6">
             {loading ? (
               <div className="flex justify-center py-16"><Loader2 className="h-8 w-8 animate-spin text-primary" /></div>
-            ) : (
+            ) : profile ? (
               <form onSubmit={handleSave} className="space-y-6">
                 <Card>
                   <CardHeader>
@@ -230,37 +140,10 @@ export default function MeuPerfil() {
                     <CardDescription>Seu e-mail de acesso não pode ser alterado por esta tela.</CardDescription>
                   </CardHeader>
                   <CardContent className="space-y-6">
-                    <div className="flex flex-col items-start gap-4 sm:flex-row sm:items-center">
-                      <Avatar className="h-24 w-24">
-                        {fotoPreview && <AvatarImage src={fotoPreview} alt={`Foto de ${nome}`} />}
-                        <AvatarFallback><UserRound className="h-10 w-10" /></AvatarFallback>
-                      </Avatar>
-                      <div className="flex flex-wrap gap-2">
-                        <Button type="button" variant="outline" asChild>
-                          <label className="cursor-pointer">
-                            <Camera className="mr-2 h-4 w-4" /> Escolher foto
-                            <input
-                              type="file"
-                              accept="image/jpeg,image/png,image/webp"
-                              className="sr-only"
-                              onChange={(event) => handlePhotoChange(event.target.files?.[0])}
-                            />
-                          </label>
-                        </Button>
-                        {fotoPreview && (
-                          <Button type="button" variant="ghost" onClick={handleRemovePhoto}>
-                            <Trash2 className="mr-2 h-4 w-4" /> Remover foto
-                          </Button>
-                        )}
-                        <p className="basis-full text-xs text-muted-foreground">JPG, PNG ou WEBP até 5 MB.</p>
-                        {photoError && <p className="basis-full text-sm text-destructive">{photoError}</p>}
-                      </div>
-                    </div>
-
                     <div className="grid gap-4 sm:grid-cols-2">
                       <div className="space-y-2">
                         <Label htmlFor="profile-name">Nome</Label>
-                        <Input id="profile-name" value={nome} onChange={(event) => setNome(event.target.value)} maxLength={100} required />
+                        <Input id="profile-name" value={nome} onChange={(event) => setNome(event.target.value)} minLength={2} maxLength={150} required />
                       </div>
                       <div className="space-y-2">
                         <Label htmlFor="profile-email">E-mail</Label>
@@ -268,7 +151,7 @@ export default function MeuPerfil() {
                       </div>
                       <div className="space-y-2 sm:col-span-2">
                         <Label htmlFor="profile-phone">Telefone</Label>
-                        <Input id="profile-phone" type="tel" value={telefone} onChange={(event) => setTelefone(event.target.value)} maxLength={30} />
+                        <Input id="profile-phone" type="tel" value={telefone} onChange={(event) => setTelefone(event.target.value)} maxLength={20} />
                       </div>
                     </div>
                   </CardContent>
@@ -303,10 +186,8 @@ export default function MeuPerfil() {
                   </Button>
                 </div>
               </form>
-            )}
-          </div>
-        </main>
+            ) : <p role="alert" className="text-destructive">Não foi possível carregar o perfil. Recarregue a página para tentar novamente.</p>}
       </div>
-    </div>
+    </DashboardShell>
   );
 }
