@@ -20,6 +20,7 @@ describe('Matrícula MVP', () => {
   const jwt = new JwtService();
   const prisma = {
     etapaCatequetica: { findMany: jest.fn(), findFirst: jest.fn() },
+    matriculaPeriodo: { findUnique: jest.fn() },
     matricula: {
       create: jest.fn(),
       findMany: jest.fn(),
@@ -105,6 +106,7 @@ describe('Matrícula MVP', () => {
     storage.deleteObject.mockResolvedValue(undefined);
     prisma.$transaction.mockImplementation((callback) => callback(prisma));
     prisma.etapaCatequetica.findFirst.mockResolvedValue({ id: 9007199254740993n });
+    prisma.matriculaPeriodo.findUnique.mockResolvedValue({ ativo: true, dataAbertura: null, dataEncerramento: null });
     prisma.matricula.findMany.mockResolvedValue([]);
     prisma.matricula.create.mockResolvedValue({
       id: 9007199254740995n,
@@ -917,6 +919,17 @@ describe('Matrícula MVP', () => {
       },
       select: { id: true, status: true, dataSolicitacao: true },
     });
+  });
+
+  it('bloqueia nova matrícula fora do período antes de qualquer upload', async () => {
+    prisma.matriculaPeriodo.findUnique.mockResolvedValue({
+      ativo: false,
+      mensagemEncerramento: 'Matrículas encerradas.',
+    });
+    const r = await enviarMultipart(payload).expect(403);
+    expect(JSON.stringify(r.body)).toContain('Matrículas encerradas.');
+    expect(storage.uploadPrivateBufferDocument).not.toHaveBeenCalled();
+    expect(prisma.matricula.create).not.toHaveBeenCalled();
   });
 
   it('rejeita etapa inexistente ou inativa sem criar matrícula', async () => {

@@ -4,6 +4,11 @@ import { Button } from "@/components/ui/button";
 import { API_ROUTES } from "@/lib/routes";
 import { fetchPublic } from "@/lib/api";
 import {
+  DoacaoSecao,
+  MatriculaHomeSecao,
+  usePeriodoMatricula,
+} from "@/components/portal/HomePortalSecoes";
+import {
   Card,
   CardContent,
   CardDescription,
@@ -77,6 +82,7 @@ const levels = [
 ];
 
 export default function Index() {
+  const periodo = usePeriodoMatricula();
   const [expandedLevel, setExpandedLevel] = useState<number | null>(null);
   const [upcomingEvents, setUpcomingEvents] = useState<UpcomingEvent[]>([]);
   const [loadingUpcomingEvents, setLoadingUpcomingEvents] = useState(true);
@@ -157,12 +163,14 @@ export default function Index() {
               className="flex flex-col items-center justify-center gap-4 sm:flex-row animate-slide-up"
               style={{ animationDelay: "0.2s" }}
             >
-              <Button variant="hero" size="lg" asChild>
-                <Link to="/matricula">
-                  <Cross className="mr-2 h-5 w-5" />
-                  Realizar Matrícula
-                </Link>
-              </Button>
+              {periodo?.aberta && (
+                <Button variant="hero" size="lg" asChild>
+                  <Link to="/matricula">
+                    <Cross className="mr-2 h-5 w-5" />
+                    Realizar Matrícula
+                  </Link>
+                </Button>
+              )}
               <Button variant="heroOutline" size="lg" asChild>
                 <Link to="/login">
                   Acessar minha conta
@@ -171,7 +179,7 @@ export default function Index() {
               </Button>
             </div>
             <p className="mt-5 text-sm text-primary-foreground/90">
-              Para rematricular uma criança já cadastrada, <Link to="/login" className="font-semibold underline underline-offset-4">acesse a área dos pais</Link>. Para uma nova criança, use a matrícula.
+              Para rematricular uma criança já cadastrada, <Link to="/login" className="font-semibold underline underline-offset-4">acesse a área dos pais</Link>.{periodo?.aberta ? " Para uma nova criança, use a matrícula." : ""}
             </p>
           </div>
         </div>
@@ -348,28 +356,8 @@ export default function Index() {
         </div>
       </section>
 
-      {/* CTA Section */}
-      <section className="bg-primary py-16 md:py-24 dark:bg-navy-dark">
-        <div className="container px-4 md:px-6">
-          <div className="mx-auto max-w-2xl text-center">
-            <h2 className="mb-4 font-display text-3xl font-bold text-primary-foreground md:text-4xl">
-              Pronto para começar?
-            </h2>
-            <p className="mb-8 text-lg text-primary-foreground/80">
-              Inscreva seu filho(a) na catequese e faça parte desta comunidade
-              de fé.
-            </p>
-            <div className="flex flex-col items-center justify-center gap-4 sm:flex-row">
-              <Button variant="gold" size="xl" asChild>
-                <Link to="/matricula">Iniciar Matrícula</Link>
-              </Button>
-              <Button variant="heroOutline" size="xl" asChild>
-                <Link to="/login">Já tenho cadastro</Link>
-              </Button>
-            </div>
-          </div>
-        </div>
-      </section>
+      <MatriculaHomeSecao periodo={periodo} />
+      <DoacaoSecao />
     </MainLayout>
   );
 }

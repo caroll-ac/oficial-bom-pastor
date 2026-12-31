@@ -85,13 +85,13 @@ export class RenovacoesController {
   }
 
   @Put('periodo')
-  @Roles(USER_ROLES.ADMINISTRADOR)
+  @Roles(USER_ROLES.ADMINISTRADOR, USER_ROLES.COORDENADOR)
   definirPeriodo(@Body() dto: PeriodoDto) {
     return this.service.definirPeriodo(dto.dataLiberacao);
   }
 
   @Delete('periodo')
-  @Roles(USER_ROLES.ADMINISTRADOR)
+  @Roles(USER_ROLES.ADMINISTRADOR, USER_ROLES.COORDENADOR)
   fecharPeriodo() {
     return this.service.fecharPeriodo();
   }

@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Param, Patch, Post, UploadedFiles, UseInterceptors } from '@nestjs/common';
+import { Body, Controller, Get, Param, Patch, Post, UploadedFiles, UseGuards, UseInterceptors } from '@nestjs/common';
 import { FileFieldsInterceptor } from '@nestjs/platform-express';
 import { ApiBearerAuth, ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
 import { Public } from '../auth/decorators/public.decorator';
@@ -12,6 +12,7 @@ import { MatriculaDetalheResponseDto } from './dto/matricula-detalhe-response.dt
 import { MatriculaResponseDto } from './dto/matricula-response.dto';
 import { ParecerSecretariaDto, ParecerSecretariaResponseDto } from './dto/parecer-secretaria.dto';
 import { MatriculaService } from './matricula.service';
+import { MatriculaPeriodoGuard } from '../portal/periodo.guard';
 import { DocumentUpload, MAX_DOCUMENT_SIZE } from '../../common/storage/document-upload';
 import { TipoDocumento } from '../documento/dto/create-documento.dto';
 
@@ -117,6 +118,7 @@ export class MatriculaController {
 
   @Post('matriculas')
   @Public()
+  @UseGuards(MatriculaPeriodoGuard)
   @ApiOperation({ summary: 'Enviar matrícula' })
   @ApiResponse({ status: 201, description: 'Matrícula criada com status PENDENTE' })
   @ApiResponse({ status: 400, description: 'Dados inválidos ou etapa inexistente ou inativa' })

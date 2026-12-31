@@ -35,6 +35,7 @@ import { AreaCatequistaModule } from './modules/area-catequista/area-catequista.
 import { UsersModule } from './modules/users/users.module';
 import { FrequenciaModule } from './modules/frequencia/frequencia.module';
 import { EncontrosModule } from './modules/encontros/encontros.module';
+import { PortalModule } from './modules/portal/portal.module';
 
 @Module({
   imports: [
@@ -67,6 +68,7 @@ import { EncontrosModule } from './modules/encontros/encontros.module';
     TurmasModule,
     CatequizandosModule,
     ResponsaveisModule,
+    PortalModule,
     // InscricoesModule,
     // PagamentosModule,
     // MateriaisModule,

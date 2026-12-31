@@ -211,7 +211,7 @@ describe('Rematrícula', () => {
         .expect(200);
     });
 
-    it('permite consulta à secretaria, mas apenas o administrador altera ou fecha a liberação', async () => {
+    it('permite consulta à secretaria, mas apenas administrador e coordenador alteram ou fecham a liberação', async () => {
       await request(app.getHttpServer()).get('/renovacoes/periodo').expect(401);
       await request(app.getHttpServer())
         .get('/renovacoes/periodo')
@@ -244,8 +244,27 @@ describe('Rematrícula', () => {
         .delete('/renovacoes/periodo')
         .set('Authorization', token('ADMINISTRADOR'))
         .expect(200);
-      expect(service.definirPeriodo).toHaveBeenCalledTimes(1);
-      expect(service.fecharPeriodo).toHaveBeenCalledTimes(1);
+      await request(app.getHttpServer())
+        .put('/renovacoes/periodo')
+        .set('Authorization', token('COORDENADOR'))
+        .send({ dataLiberacao: '2027-01-02' })
+        .expect(200);
+      await request(app.getHttpServer())
+        .delete('/renovacoes/periodo')
+        .set('Authorization', token('COORDENADOR'))
+        .expect(200);
+      await request(app.getHttpServer())
+        .put('/renovacoes/periodo')
+        .set('Authorization', token('RESPONSAVEL'))
+        .send({ dataLiberacao: '2027-01-03' })
+        .expect(403);
+      await request(app.getHttpServer())
+        .put('/renovacoes/periodo')
+        .set('Authorization', token('CATEQUISTA'))
+        .send({ dataLiberacao: '2027-01-03' })
+        .expect(403);
+      expect(service.definirPeriodo).toHaveBeenCalledTimes(2);
+      expect(service.fecharPeriodo).toHaveBeenCalledTimes(2);
     });
   });
 

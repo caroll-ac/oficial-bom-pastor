@@ -49,12 +49,39 @@ import AlertasFrequenciaPage from "@/pages/catequista/alertas/AlertasFrequenciaP
 import DashboardCatequistaPage from "@/pages/catequista/dashboard/DashboardCatequistaPage";
 import { DetalhesEncontroPage } from "@/pages/catequista/encontros/DetalhesEncontro";
 import { ResponsavelEncontrosPage } from "@/pages/responsavel/encontros/MeusEncontros";
+import PortalParceiros from "@/pages/portal/PortalParceiros";
+import PortalParceiroDetalhe from "@/pages/portal/PortalParceiroDetalhe";
+import PortalProduto from "@/pages/portal/PortalProduto";
+import PortalGaleria from "@/pages/portal/PortalGaleria";
+import PortalAlbum from "@/pages/portal/PortalAlbum";
+import PortalMusicas from "@/pages/portal/PortalMusicas";
+import PortalDoacao from "@/pages/portal/PortalDoacao";
+import PortalPagamentoResultado from "@/pages/portal/PortalPagamentoResultado";
+import GestaoPortalPage from "@/pages/gestao-portal/GestaoPortalPage";
+import PeriodoMatriculaPage from "@/pages/gestao-portal/PeriodoMatriculaPage";
+import ParceirosLista from "@/pages/gestao-portal/ParceirosLista";
+import ParceiroForm from "@/pages/gestao-portal/ParceiroForm";
+import ProdutosLista from "@/pages/gestao-portal/ProdutosLista";
+import ProdutoForm from "@/pages/gestao-portal/ProdutoForm";
+import AlbunsLista from "@/pages/gestao-portal/AlbunsLista";
+import AlbumForm from "@/pages/gestao-portal/AlbumForm";
+import MusicasGestao from "@/pages/gestao-portal/MusicasGestao";
+import DoacoesGestao from "@/pages/gestao-portal/DoacoesGestao";
+import Financeiro from "@/pages/gestao-portal/Financeiro";
 
 const AppRoutes = () => (
             <Routes>
               <Route path="/" element={<Index />} />
               <Route path="/sobre" element={<Sobre />} />
-              <Route path="/lojinha" element={<FuncionalidadeIndisponivel title="Lojinha" />} />
+              <Route path="/lojinha" element={<Navigate to="/parceiros" replace />} />
+              <Route path="/parceiros" element={<PortalParceiros />} />
+              <Route path="/parceiros/:id" element={<PortalParceiroDetalhe />} />
+              <Route path="/produtos/:id" element={<PortalProduto />} />
+              <Route path="/galeria" element={<PortalGaleria />} />
+              <Route path="/galeria/:id" element={<PortalAlbum />} />
+              <Route path="/musicas" element={<PortalMusicas />} />
+              <Route path="/doacao" element={<PortalDoacao />} />
+              <Route path="/pagamento/resultado" element={<PortalPagamentoResultado />} />
               <Route path="/login" element={<Login />} />
               <Route path="/esqueci-senha" element={<EsqueciSenha />} />
               <Route path="/inscricao" element={<FuncionalidadeIndisponivel title="Inscrição de catequistas" />} />
@@ -78,6 +105,20 @@ const AppRoutes = () => (
                 </Route>
 
                 <Route element={<ProtectedRoute roles={["coordenador", "admin"]} />}>
+                <Route path="/gestao-portal" element={<GestaoPortalPage />} />
+                <Route path="/gestao-portal/matricula" element={<PeriodoMatriculaPage />} />
+                <Route path="/gestao-portal/parceiros" element={<ParceirosLista />} />
+                <Route path="/gestao-portal/parceiros/novo" element={<ParceiroForm />} />
+                <Route path="/gestao-portal/parceiros/:id" element={<ParceiroForm />} />
+                <Route path="/gestao-portal/produtos" element={<ProdutosLista />} />
+                <Route path="/gestao-portal/produtos/novo" element={<ProdutoForm />} />
+                <Route path="/gestao-portal/produtos/:id" element={<ProdutoForm />} />
+                <Route path="/gestao-portal/galeria" element={<AlbunsLista />} />
+                <Route path="/gestao-portal/galeria/novo" element={<AlbumForm />} />
+                <Route path="/gestao-portal/galeria/:id" element={<AlbumForm />} />
+                <Route path="/gestao-portal/musicas" element={<MusicasGestao />} />
+                <Route path="/gestao-portal/doacoes" element={<DoacoesGestao />} />
+                <Route path="/gestao-portal/financeiro" element={<Financeiro />} />
                 <Route path="/coordenador" element={<CentralAdministrativa />} />
                 <Route path="/coordenador/catequizandos" element={<ListaCatequizandos />} />
                 <Route path="/coordenador/catequizandos/:id" element={<GerenciarCatequizando />} />

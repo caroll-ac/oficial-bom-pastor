@@ -3,6 +3,7 @@ import {
   Calendar,
   ClipboardList,
   FileText,
+  Globe,
   LayoutDashboard,
   MessageCircle,
   Settings,
@@ -24,6 +25,7 @@ export const ADMIN_NAV_ITEMS: SidebarNavItem[] = [
   { label: "Matrículas", to: "/secretaria/matriculas", icon: FileText },
   { label: "Decisões de matrícula", to: "/coordenador/matriculas", icon: ClipboardList },
   { label: "Rematrículas", to: "/admin/renovacoes", icon: ClipboardList },
+  { label: "Gestão do Portal", to: "/gestao-portal", icon: Globe },
   { label: "Configurações", to: "/admin/configuracoes/frequencia", icon: Settings },
   { label: "Meu perfil", to: "/perfil", icon: UserRound },
 ];
@@ -74,6 +76,7 @@ export const COORDENADOR_NAV_ITEMS: SidebarNavItem[] = [
   { label: "Matrículas", to: "/secretaria/matriculas", icon: FileText },
   { label: "Decisões de matrícula", to: "/coordenador/matriculas", icon: ClipboardList },
   { label: "Rematrículas", to: "/coordenador/renovacoes", icon: ClipboardList },
+  { label: "Gestão do Portal", to: "/gestao-portal", icon: Globe },
   { label: "Meu perfil", to: "/perfil", icon: UserRound },
 ];
 

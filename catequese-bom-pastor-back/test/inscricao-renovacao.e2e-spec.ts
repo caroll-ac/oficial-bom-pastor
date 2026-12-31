@@ -17,6 +17,7 @@ type SentMail = { to: string[]; subject: string; text: string };
 describe('Matrícula, conta do responsável e rematrícula (banco de e2e)', () => {
   let app: INestApplication;
   let prisma: PrismaService;
+  let periodoMatriculaOriginal: { ativo: boolean; dataAbertura: Date | null; dataEncerramento: Date | null } | null = null;
   const suffix = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
   const password = 'Senha-E2E-Segura-1!';
   const newPassword = 'Responsavel-E2E-9!';
@@ -118,6 +119,14 @@ describe('Matrícula, conta do responsável e rematrícula (banco de e2e)', () =
 
     await assertConectadoAoBancoE2E(prisma);
 
+    // A matrícula pública só aceita novos envios dentro do período; abre apenas durante este teste (banco e2e).
+    periodoMatriculaOriginal = await prisma.matriculaPeriodo.findUnique({ where: { id: 1 } });
+    await prisma.matriculaPeriodo.upsert({
+      where: { id: 1 },
+      create: { id: 1, ativo: true },
+      update: { ativo: true, dataAbertura: null, dataEncerramento: null },
+    });
+
     const period = await prisma.renovacaoConfiguracao.findUnique({ where: { id: 1 } });
     hadPeriodRow = Boolean(period);
     originalPeriod = period?.dataLiberacao ?? null;
@@ -168,6 +177,12 @@ describe('Matrícula, conta do responsável e rematrícula (banco de e2e)', () =
         await prisma.matricula.deleteMany({ where: { responsavelEmail: parentEmail } });
         await prisma.usuario.deleteMany({ where });
         if (etapaId) await prisma.etapaCatequetica.deleteMany({ where: { id: BigInt(etapaId) } });
+        if (periodoMatriculaOriginal) {
+          const { ativo, dataAbertura, dataEncerramento } = periodoMatriculaOriginal;
+          await prisma.matriculaPeriodo.update({ where: { id: 1 }, data: { ativo, dataAbertura, dataEncerramento } });
+        } else {
+          await prisma.matriculaPeriodo.deleteMany({ where: { id: 1 } });
+        }
         if (hadPeriodRow || originalPeriod) {
           await prisma.renovacaoConfiguracao.upsert({
             where: { id: 1 },

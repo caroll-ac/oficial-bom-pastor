@@ -14,6 +14,8 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Textarea } from "@/components/ui/textarea";
 import { api, fetchPublic } from "@/lib/api";
 import { API_ROUTES } from "@/lib/routes";
+import { dataBr, getPublico, type PeriodoPublico } from "@/lib/portal";
+import { ErrorState, LoadingState } from "@/components/layout/PageStates";
 
 const etapaSchema = z.object({ id: z.string().regex(/^[1-9]\d*$/), nome: z.string().min(1) });
 const matriculaCriadaSchema = z.object({ id: z.string().regex(/^[1-9]\d*$/), status: z.literal("PENDENTE") });
@@ -81,7 +83,7 @@ function formatarData(value: string) {
   return ano && mes && dia ? `${dia}/${mes}/${ano}` : value;
 }
 
-export default function MatriculaPage() {
+function MatriculaFormulario({ periodo }: { periodo: PeriodoPublico }) {
   const [etapa, setEtapa] = useState(0);
   const [usarMesmoTelefone, setUsarMesmoTelefone] = useState(false);
   const [arquivos, setArquivos] = useState<Record<DocumentKey, File | null>>({
@@ -274,6 +276,12 @@ export default function MatriculaPage() {
           <div className="mb-6 rounded-lg border border-gold/40 bg-gold-light/30 p-4 text-sm" role="note">
             Envie arquivos PDF, JPG, PNG ou WEBP de até 5 MB cada.
           </div>
+          {(periodo.dataEncerramento || periodo.orientacoes) && (
+            <div className="mb-6 space-y-2 rounded-lg border bg-card p-4 text-sm" role="note">
+              {periodo.dataEncerramento && <p><strong>Prazo:</strong> inscrições até {dataBr(periodo.dataEncerramento, true)}.</p>}
+              {periodo.orientacoes && <p className="whitespace-pre-line">{periodo.orientacoes}</p>}
+            </div>
+          )}
           <ol aria-label="Etapas da matrícula" className="mb-8 grid grid-cols-2 gap-3 sm:grid-cols-4">
             {etapas.map((titulo, index) => (
               <li key={titulo} aria-current={index === etapa ? "step" : undefined} className="flex items-center gap-2 text-sm">
@@ -372,6 +380,54 @@ export default function MatriculaPage() {
             </CardContent>
           </Card>
         </div>
+      </section>
+    </MainLayout>
+  );
+}
+
+/** A matrícula pública só existe durante o período configurado; o servidor também bloqueia envios fora dele. */
+export default function MatriculaPage() {
+  const [periodo, setPeriodo] = useState<PeriodoPublico | null>(null);
+  const [erro, setErro] = useState("");
+  useEffect(() => {
+    let ativo = true;
+    getPublico<PeriodoPublico>("/matricula/periodo")
+      .then((p) => ativo && setPeriodo(p))
+      .catch(() => ativo && setErro("Não foi possível verificar o período de matrículas. Tente novamente em instantes."));
+    return () => {
+      ativo = false;
+    };
+  }, []);
+
+  if (periodo?.aberta) return <MatriculaFormulario periodo={periodo} />;
+  const aguardando = periodo?.situacao === "AGUARDANDO_ABERTURA";
+  return (
+    <MainLayout>
+      <section className="px-4 py-16">
+        <Card variant="elevated" className="mx-auto max-w-lg text-center">
+          <CardHeader>
+            <CardTitle>{aguardando ? "Matrículas em breve" : "Matrículas encerradas"}</CardTitle>
+            <CardDescription>
+              {erro
+                ? ""
+                : periodo
+                  ? aguardando
+                    ? `As matrículas abrem em ${dataBr(periodo.dataAbertura, true)}.`
+                    : (periodo.mensagemEncerramento ?? "As matrículas não estão abertas no momento.")
+                  : "Verificando o período de matrículas..."}
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-4">
+            {erro && <ErrorState message={erro} />}
+            {!periodo && !erro && <LoadingState />}
+            {periodo && (
+              <p className="text-sm text-muted-foreground">
+                Já tem cadastro? <Link to="/login" className="text-primary underline">Entre na área dos pais</Link> para acompanhar a matrícula ou fazer a rematrícula.
+              </p>
+            )}
+            <Button asChild variant="outline"><Link to="/">Voltar ao início</Link></Button>
+          </CardContent>
+        </Card>
       </section>
     </MainLayout>
   );

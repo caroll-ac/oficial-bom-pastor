@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { useLocation } from "react-router-dom";
+import { Link, useLocation } from "react-router-dom";
 import { z } from "zod";
 import { useAuth } from "@/contexts/AuthContext";
 import { DashboardShell } from "@/components/layout/DashboardShell";
@@ -245,7 +245,7 @@ export function RenovacaoResponsavel() {
   );
 }
 
-function ConfiguracaoPeriodo({ podeEditar }: { podeEditar: boolean }) {
+export function ConfiguracaoPeriodo({ podeEditar, linkGestao = false }: { podeEditar: boolean; linkGestao?: boolean }) {
   const [periodo, setPeriodo] = useState<Periodo | null>(null);
   const [data, setData] = useState("");
   const [loading, setLoading] = useState(true);
@@ -290,6 +290,7 @@ function ConfiguracaoPeriodo({ podeEditar }: { podeEditar: boolean }) {
     <CardContent className="space-y-4">
       {loading ? <p>Carregando...</p> : periodo && <p role="status">{mensagemPeriodo(periodo)}</p>}
       <p className="text-sm text-muted-foreground">A abertura ocorre à meia-noite no horário de Brasília. A data vale para todas as rematrículas.</p>
+      {linkGestao && <p className="text-sm"><Link to="/gestao-portal/matricula" className="font-medium text-primary underline">Alterar a data na Gestão do Portal</Link></p>}
       {podeEditar && !loading && periodo && <form className="space-y-3" onSubmit={(event) => { event.preventDefault(); void alterar(false); }}>
         <div className="space-y-2"><Label htmlFor="data-liberacao">Data de abertura</Label>
           <Input id="data-liberacao" type="date" value={data} onChange={(event) => setData(event.target.value)} required />
@@ -511,7 +512,7 @@ export function RenovacaoAdmin() {
   const podeOperar = isAdmin || isCoordinator;
   return (
     <DashboardShell items={pathname.startsWith("/coordenador") ? COORDENADOR_NAV_ITEMS : ADMIN_NAV_ITEMS} title="Rematrículas" description="Consulte documentos, registre operações e decida solicitações pendentes.">
-      <ConfiguracaoPeriodo podeEditar={isAdmin} />
+      <ConfiguracaoPeriodo podeEditar={false} linkGestao={isAdmin || isCoordinator} />
       <ListaRenovacoes podeOperar={podeOperar} podeDecidir={podeOperar} />
     </DashboardShell>
   );
